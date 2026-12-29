@@ -230,6 +230,16 @@ mutable struct Arc{D, I}
 end
 """
 
+#= 成列但留白更多的结构体（真实库里极常见）：`::` 与 `#` 各自成一列就算合规，
+#  不许按「最短留白」把它整块往左挤 =#
+@case "structalign" raw"""struct Note
+    midi  :: Int16          # 音高，MIDI 号
+    onset :: Float32        # 起点（拍）
+    beats :: Float32        # 时值（拍）
+    vel   :: Float32        # 力度（0–1，线性幅度系数）
+end
+"""
+
 # ── 运算符当函数名 ─────────────────────────────────────────────────────
 @case "opname" raw"""⊗(a, b) = a * b
 Base.:+(a::T, b::T) where T = a + b

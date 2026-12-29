@@ -79,6 +79,29 @@ end
 end
 
 
+@testset "结构体对齐只认成列，不认留几格" begin
+    #= 整块往右推、但每行推得一样多，照样是成列的，不许报也不许改回最短留白 =#
+    sp   = Symbol("struct-align")
+    wide = "struct Note\n    midi  :: Int16          # 音高，MIDI 号\n" *
+           "    onset :: Float32        # 起点（拍）\n    vel   :: Float32        # 力度\nend\n"
+    withfile(wide) do p
+        @test isempty(checkfile(p; only = sp, quiet = true))
+        checkfile(p; only = sp, correct = true, quiet = true)
+        @test read(p, String) == wide
+    end
+    #= 只有一行带注释时，注释列没得比，也不报 =#
+    withfile("struct S\n    a  :: Int\n    bb :: Float32   # 说明\nend\n") do p
+        @test isempty(checkfile(p; only = sp, quiet = true))
+    end
+    #= 两列里任一列真不齐了才报，改完必须收敛 =#
+    withfile("struct S\n    midi :: Int16    # 一\n    onset :: Float32 # 二\nend\n") do p
+        @test !isempty(checkfile(p; only = sp, quiet = true))
+        checkfile(p; only = sp, correct = true, quiet = true)
+        @test isempty(checkfile(p; only = sp, quiet = true))
+    end
+end
+
+
 @testset "判空：单字符保持，多字符换 isnothing" begin
     sp = Symbol("nothing-compare")
     withfile("y = x === nothing\n") do p

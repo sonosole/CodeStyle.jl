@@ -40,9 +40,29 @@ end
 
 #= 结构体字段的 :: 与行尾注释对齐 =#
 """
+    fieldcols(src::Src, i::Int)
+
+Return the columns where line `i`'s `::` and its trailing `#` start, the latter `0` when there is none
+"""
+function fieldcols(src::Src, i::Int)
+    ml = mvec(src, i)
+    k  = findfirst(==(':'), ml)
+    isnothing(k) && return (0, 0)
+    r    = src.lines[i]
+    ccol = textwidth(String(src.chars[r.start:(r.start + k - 2)])) + 1
+    lc   = src.lcmt[i]
+    hcol = lc == 0 ? 0 : textwidth(String(src.chars[r.start:(lc - 1)])) + 1
+    return (ccol, hcol)
+end
+
+
+"""
     rnstructalign(src::Src)
 
 Report struct fields whose `::` or trailing `#` do not line up in one column
+
+只看「成不成列」，不看留了几格：`::` 那一列一致、`#` 那一列一致就算合规，
+`#` 前面多留几格也是合规的——把整块往右推、但每行推得一样多，照样是成列的。
 """
 function rnstructalign(src::Src)
     out = Violation[]
@@ -55,6 +75,10 @@ function rnstructalign(src::Src)
             push!(rows, (i, String(m.captures[1]), String(m.captures[2]), String(m.captures[3])))
         end
         length(rows) < 2 && continue
+        cols = [fieldcols(src, r[1]) for r ∈ rows]
+        cs   = [c[1] for c ∈ cols]
+        hs   = [c[2] for c ∈ cols if c[2] > 0]
+        (all(==(first(cs)), cs) && (isempty(hs) || all(==(first(hs)), hs))) && continue
         nw = maximum(length(r[3]) for r ∈ rows)
         tw = maximum(length(r[4]) for r ∈ rows)
         for (i, lead, name, typ) ∈ rows
