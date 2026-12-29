@@ -9,10 +9,20 @@
 
 
 const NOTHCMP = Symbol("nothing-compare")
+"""
+    NOTHLIT
+
+Hold the literal `nothing`, the comparator this rule is about
+"""
 const NOTHLIT = "nothing"
 
 
 #= 从闭括号位置往回找配对的左括号 =#
+"""
+    matchopen(v::Vector{Char}, q::Int)
+
+Return the bracket that closes at `q`
+"""
 function matchopen(v::Vector{Char}, q::Int)
     dep = 0
     for k ∈ q:-1:1
@@ -29,6 +39,11 @@ end
 
 
 #= 从开括号位置往后找配对的右括号 =#
+"""
+    matchpair(v::Vector{Char}, p::Int)
+
+Return the bracket matching the opening bracket at `p`
+"""
 function matchpair(v::Vector{Char}, p::Int)
     dep = 0
     for k ∈ p:length(v)
@@ -45,12 +60,22 @@ end
 
 
 #= 标识符里允许出现的字符：字母数字、下划线、点、感叹号 =#
+"""
+    identchar(c::Char)
+
+Test whether `c` may appear in an identifier or a module prefix
+"""
 function identchar(c::Char)
     return isletter(c) || isnumeric(c) || c == '_' || c == '.' || c == '!'
 end
 
 
 #= 运算符左侧的操作数区间（含函数调用、索引、模块前缀） =#
+"""
+    leftoperand(v::Vector{Char}, k::Int)
+
+Return the range of the operand left of `k`, calls and indices included
+"""
 function leftoperand(v::Vector{Char}, k::Int)
     while k ≥ 1 && v[k] == ' '
         k -= 1
@@ -74,6 +99,11 @@ end
 
 
 #= 运算符右侧的操作数区间 =#
+"""
+    rightoperand(v::Vector{Char}, k::Int)
+
+Return the range of the operand right of `k`
+"""
 function rightoperand(v::Vector{Char}, k::Int)
     while k ≤ length(v) && v[k] == ' '
         k += 1
@@ -92,6 +122,13 @@ function rightoperand(v::Vector{Char}, k::Int)
 end
 
 
+"""
+    rnnothingcmp(src::Src)
+
+Report `x === nothing` on a name longer than one character and rewrite it as `isnothing(x)`
+
+单字符名字保持原样：`x === nothing` 已经够短，再套一层只是多读几个字。
+"""
 function rnnothingcmp(src::Src)
     out = Violation[]
     for i ∈ 1:length(src.lines)

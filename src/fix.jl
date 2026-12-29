@@ -7,10 +7,12 @@
 # ┕━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┙
 
 
-function splicechars!(chars::Vector{Char},
-                      a::Int,
-                      b::Int,
-                      repl::Vector{Char})
+"""
+    splicechars!(chars::Vector{Char}, a::Int, b::Int, repl::Vector{Char})
+
+Replace `chars[a:b]` with `repl` in place, `b < a` meaning a pure insertion at `a`
+"""
+function splicechars!(chars::Vector{Char}, a::Int, b::Int, repl::Vector{Char})
     if b ≥ a
         deleteat!(chars, a:b)
     end
@@ -21,6 +23,18 @@ function splicechars!(chars::Vector{Char},
 end
 
 
+"""
+    applyfixes(text::String, vs::Vector{Violation})
+
+Rewrite `text` by every fix in `vs` and return the new text plus how many were applied
+
+Fixes are spliced back to front so the earlier character indices stay valid; when two
+fixes overlap only the later one is applied, so one bad rule cannot scramble a file twice.
+
+!!! note
+    这条只认字符下标，因此整库都是 Unicode 标识符也算得准；返回的第二个值是真正
+    落地的条数，调用方据此判断这一轮还有没有改动
+"""
 function applyfixes(text::String, vs::Vector{Violation})
     items = [(v.span, collect(something(v.fix, ""))) for v ∈ vs if !isnothing(v.fix)]
     isempty(items) && return text, 0

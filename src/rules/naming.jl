@@ -13,15 +13,42 @@ const UNISTACK  = Symbol("unicode-stack")
 const TODOPRIO  = Symbol("todo-priority")
 
 const IDPAT = r"[\p{L}_][\p{L}\p{N}_\p{Mn}\p{Mc}\p{No}\p{Lm}]*"
+"""
+    PRIOS
+
+Hold the priority emoji a `TODO:` may start with
+"""
 const PRIOS = ('🚀', '🚗', '🚶')
 const PRIOMSG = "TODO 后面标优先级：🚀 马上 / 🚗 尽快 / 🚶 不急"
 
 
+"""
+    iscombchar(c::Char)
+
+Test whether `c` is a combining mark
+"""
 iscombchar(c::Char) = '\u0300' ≤ c ≤ '\u036F'
+"""
+    issubchar(c::Char)
+
+Test whether `c` is a subscript character
+"""
 issubchar(c::Char)  = '\u2080' ≤ c ≤ '\u209C' || c == 'ⱼ'
+"""
+    issupchar(c::Char)
+
+Test whether `c` is a superscript character
+"""
 issupchar(c::Char)  = '\u2070' ≤ c ≤ '\u207F'
 
 
+"""
+    rnfilenamekebab(src::Src)
+
+Report a source file whose name is not lowercase kebab-case
+
+入口文件按模块名命名，`CodeStyle.jl` 这种首字母大写是合规的，所以只查普通源文件。
+"""
 function rnfilenamekebab(src::Src)
     out  = Violation[]
     any(it -> it.kind === :module, topitems(src)) && return out
@@ -36,11 +63,21 @@ end
 
 
 #= 下划线多到一个程度（≥2 个）且名字够长（> 9 字符）就没法避免，不再提示 =#
+"""
+    snakeok(n::AbstractString)
+
+Test whether a name carries so many underscores that they cannot be avoided
+"""
 function snakeok(n::AbstractString)
     return count('_', n) ≥ 2 && length(n) > 9
 end
 
 
+"""
+    rnnamesnake(src::Src)
+
+Report a function name that still carries underscores
+"""
 function rnnamesnake(src::Src)
     out = Violation[]
     for it ∈ finddefs(src)
@@ -56,6 +93,11 @@ function rnnamesnake(src::Src)
 end
 
 
+"""
+    rnunicodestack(src::Src)
+
+Report an identifier that stacks combining marks with subscripts or superscripts
+"""
 function rnunicodestack(src::Src)
     out  = Violation[]
     seen = Set{String}()
@@ -73,6 +115,11 @@ function rnunicodestack(src::Src)
 end
 
 
+"""
+    rntodoprio(src::Src)
+
+Report a `TODO:` comment that does not start with a priority emoji
+"""
 function rntodoprio(src::Src)
     out = Violation[]
     for i ∈ 1:length(src.lines)

@@ -21,6 +21,7 @@ include("defs.jl")
 include("layout.jl")
 include("fix.jl")
 include("report.jl")
+include("guard.jl")
 
 #╭──────────────────────────╮
 #|──────── rule set ────────|
@@ -30,6 +31,7 @@ include("rules/blank.jl")
 include("rules/operators.jl")
 include("rules/compare.jl")
 include("rules/spacing.jl")
+include("rules/kwarg.jl")
 include("rules/align.jl")
 include("rules/signature.jl")
 include("rules/banner.jl")

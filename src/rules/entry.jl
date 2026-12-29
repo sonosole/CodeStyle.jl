@@ -10,15 +10,30 @@
 const INCEXP  = Symbol("include-export")
 const MODNAME = Symbol("module-name")
 const LINEWID = Symbol("line-width")
+"""
+    WIDTHLIM
+
+Hold the maximum line width in columns
+"""
 const WIDTHLIM = 120
 
 
+"""
+    entryfile(src::Src)
+
+Return the module item when the file declares a module, `nothing` otherwise
+"""
 function entryfile(src::Src)
     mod = findfirst(it -> it.kind === :module, topitems(src))
     return isnothing(mod) ? nothing : topitems(src)[mod]
 end
 
 
+"""
+    rnincarexport(src::Src)
+
+Report an `include` that is not followed by its `export` or by an inner-usage note
+"""
 function rnincarexport(src::Src)
     out = Violation[]
     ent = entryfile(src)
@@ -43,6 +58,11 @@ end
 
 
 #= 往回找：夹在 include 与注释之间的那句「inner usage only 🩲」 =#
+"""
+    innerusage(src::Src, i::Int)
+
+Test whether the `include` on line `i` is introduced by an inner-usage note
+"""
 function innerusage(src::Src, i::Int)
     k = i - 1
     while k ≥ 1
@@ -56,6 +76,11 @@ function innerusage(src::Src, i::Int)
 end
 
 
+"""
+    rnmodname(src::Src)
+
+Report an entry file whose name differs from the module it declares
+"""
 function rnmodname(src::Src)
     out = Violation[]
     ent = entryfile(src)
@@ -66,6 +91,13 @@ function rnmodname(src::Src)
 end
 
 
+"""
+    rnlinewidth(src::Src)
+
+Report a line wider than `WIDTHLIM` columns, without folding it
+
+自动折行会重排作者的表达式，改动一旦出错就编不过，所以这条只报不改。
+"""
 function rnlinewidth(src::Src)
     out = Violation[]
     for i ∈ 1:length(src.lines)

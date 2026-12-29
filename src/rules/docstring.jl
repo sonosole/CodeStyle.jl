@@ -16,16 +16,41 @@ const DOCSIGN = r"^[\p{L}_][\p{L}\p{N}_!]*\s*[\(\{]"
 const QUIETHEAD = ("#", "!", "`", ">", "-", "+", "*", "1", "2", "3")
 
 
+#= 这一行是否有「三引号」，且在注释之前（注释里的三引号不参与配对） =#
+"""
+    fenceat(line::AbstractString)
+
+Test whether a line carries a triple quote outside a comment
+"""
+function fenceat(line::AbstractString)
+    k = findfirst("\"\"\"", line)
+    isnothing(k) && return false
+    h = findfirst('#', line)
+    return isnothing(h) || first(k) < first(h)
+end
+
+
 #= docstring 块的行区间（含首尾三引号行） =#
+"""
+    docblocks(src::Src)
+
+Return the line ranges of every docstring block
+
+三引号成对出现：一行只要带三引号就参与配对，配上之后就跳到它的收尾行之后。
+这样才能把「赋值块串」的收尾行认成收尾而不是开头——否则那个收尾行会被当成
+新 docstring 的开头，一路配到文件末尾。
+"""
 function docblocks(src::Src)
     out = Tuple{Int, Int}[]
     i   = 1
     n   = length(src.lines)
     while i ≤ n
-        if startswith(lstrip(rline(src, i)), "\"\"\"")
-            startswith(lstrip(rline(src, i)), "\"\"\"\"\"\"") && (i += 1; continue)
-            j = docclose(src, i)
-            push!(out, (i, j))
+        line = rline(src, i)
+        if fenceat(line)
+            j     = docclose(src, i)
+            stmt  = lstrip(line)
+            alone = startswith(stmt, "\"\"\"") && !startswith(stmt, "\"\"\"\"\"\"")
+            alone && push!(out, (i, j))
             i = j + 1
             continue
         end
@@ -35,6 +60,11 @@ function docblocks(src::Src)
 end
 
 
+"""
+    lindent(src::Src, i::Int)
+
+Return the indentation width of line `i`
+"""
 function lindent(src::Src, i::Int)
     s = rline(src, i)
     return length(s) - length(lstrip(s))
@@ -42,6 +72,11 @@ end
 
 
 #= 签名行：块内第一个非空行，且长得像 `name(args)` =#
+"""
+    sigline(src::Src, a::Int, b::Int)
+
+Return the signature line of a docstring, 0 when the block carries none
+"""
 function sigline(src::Src, a::Int, b::Int)
     for i ∈ (a + 1):(b - 1)
         isblank(src, i) && continue
@@ -51,6 +86,11 @@ function sigline(src::Src, a::Int, b::Int)
 end
 
 
+"""
+    rndocindent(src::Src)
+
+Report a docstring signature not indented by four spaces
+"""
 function rndocindent(src::Src)
     out = Violation[]
     for (a, b) ∈ docblocks(src)
@@ -67,6 +107,13 @@ function rndocindent(src::Src)
 end
 
 
+"""
+    rndocperiod(src::Src)
+
+Report a one-sentence summary that ends with a full stop
+
+摘要是一句话祈使句，句末的句号反而把它读成一段话的开头。
+"""
 function rndocperiod(src::Src)
     out = Violation[]
     for (a, b) ∈ docblocks(src)

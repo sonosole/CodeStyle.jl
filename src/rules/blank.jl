@@ -15,7 +15,14 @@ const DOCATTACH  = Symbol("docstring-attach")
 const BLANKTOP   = Symbol("blank-toplevel")
 
 
-#= 行首制表符换成 4 个空格 =#
+#= 行首制表符换成 4 个空格；字符串里面的行首空白是数据，不碰 =#
+"""
+    rnindenttab(src::Src)
+
+Report indentation written with tabs and rewrite each tab as four spaces
+
+行首落在字符串或块注释里的不算缩进：那里的 tab 是字面量内容，换掉就改了数据。
+"""
 function rnindenttab(src::Src)
     out = Violation[]
     for i ∈ 1:length(src.lines)
@@ -27,6 +34,8 @@ function rnindenttab(src::Src)
         k == r.start && continue
         lead = String(src.chars[r.start:(k - 1)])
         occursin('\t', lead) || continue
+        #= 文字面量里的 tab 属于内容，不当缩进 =#
+        src.code[r.start] || continue
         push!(out, viol(src, INDENTTAB, r.start, "缩进用 4 个空格，不用制表符",
                         fix = replace(lead, '\t' => "    "), span = r.start:(k - 1)))
     end
@@ -34,7 +43,15 @@ function rnindenttab(src::Src)
 end
 
 
-#= 行尾不留空格 =#
+#= 行尾不留空格；落在字符串里的行尾空格是数据，不碰 =#
+"""
+    rntrailspace(src::Src)
+
+Report spaces left at the end of a line
+
+删空格前先看一眼那串空格在不在字符串里：多行字符串的行尾空格是字面量的一部分，
+删了就改了取值；落在注释里的照删，注释的行尾空格反正没人读。
+"""
 function rntrailspace(src::Src)
     out = Violation[]
     for i ∈ 1:length(src.lines)
@@ -44,6 +61,8 @@ function rntrailspace(src::Src)
             k -= 1
         end
         k == r.stop && continue
+        j = max(k, r.start)
+        src.code[j] || (src.lcmt[i] ≠ 0 && j ≥ src.lcmt[i]) || continue
         from = max(k + 1, r.start)
         push!(out, viol(src, TAILSPACE, from, "行尾不留空格", fix = "", span = from:r.stop))
     end
@@ -51,6 +70,11 @@ function rntrailspace(src::Src)
 end
 
 
+"""
+    blankruns(src::Src)
+
+Return the ranges of consecutive blank lines
+"""
 function blankruns(src::Src)
     runs = UnitRange{Int}[]
     i    = 1
@@ -72,6 +96,11 @@ end
 
 
 #= 连续空行上限 3 =#
+"""
+    rnblankmax(src::Src)
+
+Report more than three blank lines in a row
+"""
 function rnblankmax(src::Src)
     out = Violation[]
     for run ∈ blankruns(src)
@@ -87,6 +116,11 @@ end
 
 
 #= 文件以单个换行结尾（CRLF 文件就是单个 \r\n） =#
+"""
+    rneofline(src::Src)
+
+Report a file that does not end with exactly one line ending of its own kind
+"""
 function rneofline(src::Src)
     text = src.text
     isempty(text) && return Violation[]
@@ -107,11 +141,16 @@ end
 
 
 #= docstring 与它修饰的定义之间不留空行 =#
+"""
+    rndocattach(src::Src)
+
+Report a docstring separated from its definition by blank lines
+"""
 function rndocattach(src::Src)
     out = Violation[]
     for it ∈ topitems(src)
         it.start == it.anchor && continue
-        stop = docclose(src, it.start)
+        stop = docend(src, it.start)
         stop + 1 == it.anchor && continue
         it.anchor > length(src.lines) && continue
         all(i -> isblank(src, i), (stop + 1):(it.anchor - 1)) || continue
@@ -128,15 +167,28 @@ const BIGKIND = (:function, :macro, :struct, :type, :module)
 
 
 #= 不写 function 的单行函数：这种定义之间不查空行 =#
+"""
+    isshortfun(src::Src, it::NamedTuple)
+
+Test whether an item is a one-line definition written without `function`
+"""
 function isshortfun(src::Src, it::NamedTuple)
     it.kind === :function || return false
-    it.stop == it.start || return false
+    it.stop == it.anchor || return false
     return !startswith(lstrip(mline(src, it.anchor)), "function")
 end
 
 
 #= 两个顶层定义之间该空几行：结构体之间 3 行，其余定义之间 2 行；
 #  只要有一头是不写 function 的短定义，前后空几行都行，一个空行没有也行 =#
+"""
+    gapwant(src::Src, a::NamedTuple, b::NamedTuple)
+
+Return how many blank lines two neighbouring definitions want between them
+
+结构体之间 3 行，其余定义之间 2 行；只要有一头是不写 `function` 的短定义就随意，
+`module` 头后面也随意。返回 0 表示这条不查。
+"""
 function gapwant(src::Src, a::NamedTuple, b::NamedTuple)
     (isshortfun(src, a) || isshortfun(src, b)) && return 0
     a.kind === :module && return 0          # module 头后面紧接着写什么都行
@@ -148,6 +200,11 @@ end
 
 
 #= 顶层定义之间：结构体之间空 3 行，function 之前空 2 行，单行函数之间随意 =#
+"""
+    rnblanktoplevel(src::Src)
+
+Report top-level definitions that do not have the blank lines the rules ask for
+"""
 function rnblanktoplevel(src::Src)
     out   = Violation[]
     items = topitems(src)

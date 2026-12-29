@@ -15,6 +15,8 @@ const CASES = [
     ("blank-max",       "a = 1\n\n\n\n\nb = 2\n"),
     ("eof-newline",     "x = 1"),
     ("docstring-period", "\"\"\"\n    g()\n\n摘要句。\n\"\"\"\nfunction g()\n    return 1\nend\n"),
+    ("docstring-indent", "\"\"\"\n  g()\n\n摘要\n\"\"\"\nfunction g()\n    return 1\nend\n"),
+    ("docstring-attach", "\"\"\"\n    g()\n\n摘要\n\"\"\"\n\nfunction g()\n    return 1\nend\n"),
     ("name-snake",      "function foo_bar()\n    return 1\nend\n"),
     ("arg-typed",       "function h(x)\n    return x\nend\n"),
     ("line-width",      "x = " * join(1:40, " + ") * "\n"),
@@ -23,6 +25,7 @@ const CASES = [
     ("todo-priority",   "# TODO: 这里要改\nx = 1\n"),
     ("unicode-stack",   "ϵ̂₁ = 1\n"),
     ("nothing-compare", "y = cfg.target === nothing\n"),
+    ("kwarg-shorthand", "f(x; a = a)\n"),
 ]
 
 #= 把样本写进临时文件，交给 body 检查（do 块把函数放在第一个参数） =#
@@ -31,6 +34,24 @@ function withfile(body::Function, text::String)
     p   = joinpath(dir, "sample.jl")
     write(p, text)
     return body(p)
+end
+
+
+#= 抓一次调用的终端输出 =#
+function grab(f::Function)
+    log = tempname()
+    open(log, "w") do io
+        redirect_stdout(f, io)
+    end
+    return read(log, String)
+end
+
+
+#= 把文件当模块跑一遍，取出里面某个函数（改名后语义不变靠它验） =#
+function loadf(p::AbstractString, name::Symbol)
+    m = Module()
+    Base.include_string(m, read(p, String), p)
+    return Base.invokelatest(getfield, m, name)
 end
 
 
@@ -242,21 +263,18 @@ end
         #= 三行框线不等宽 =#
         write(p, join([short, "#   标题", "# ┝" * "━"^22 * "┥", "#  说明", bot,
                        "", "", "x = 1"], "\n") * "\n")
-        @test any(v -> v.rule === Symbol("banner-format"),
-                  checkfile(p; quiet = true))
+        @test any(v -> v.rule === Symbol("banner-format"), checkfile(p; quiet = true))
 
         #= 内容超出框宽 =#
         write(p, join([short, "#   标题", mid, "#  " * "字"^26, bot,
                        "", "", "x = 1"], "\n") * "\n")
-        @test any(v -> v.rule === Symbol("banner-width"),
-                  checkfile(p; quiet = true))
+        @test any(v -> v.rule === Symbol("banner-width"), checkfile(p; quiet = true))
 
         #= 框宽超过 82 列 =#
         widetop = "# ┍" * "━"^100 * "┑"
         write(p, join([widetop, "#   标题", "# ┝" * "━"^100 * "┥",
                        "# ┕" * "━"^100 * "┙", "", "", "x = 1"], "\n") * "\n")
-        @test any(v -> v.rule === Symbol("banner-width"),
-                  checkfile(p; quiet = true))
+        @test any(v -> v.rule === Symbol("banner-width"), checkfile(p; quiet = true))
     end
 end
 
@@ -412,6 +430,73 @@ end
 end
 
 
+@testset "关键字参数简写：只认分号之后" begin
+    id   = Symbol("kwarg-shorthand")
+    hits = t -> withfile(t) do p
+        checkfile(p; only = id, quiet = true)
+    end
+
+    #= 分号之后的 `name = name` 才缩 =#
+    @test length(hits("f(x; a = a, b = b)\n")) == 2
+    @test length(hits("f(x;\n  a = a,\n  b = b)\n")) == 2
+    #= 多层括号各管各的分号 =#
+    @test length(hits("g(f(x; a = a); b = b)\n")) == 2
+    #= 已经是简写的、名字不同的、右边不是裸标识符的，都不报 =#
+    @test isempty(hits("f(x; a)\n"))
+    @test isempty(hits("f(x; a = b)\n"))
+    @test isempty(hits("f(x; a = a + 1)\n"))
+    @test isempty(hits("f(x; a = a...)\n"))
+    #= 没有分号就是位置参数，缩了就变语义 =#
+    @test isempty(hits("f(x, a = a)\n"))
+    #= 定义处的 `= a` 是默认值，缩了会变必填 =#
+    @test isempty(hits("f(x; a = a) = x\n"))
+    @test isempty(hits("function f(; a = a)\n    return a\nend\n"))
+    #= 定义签名里的默认值再套一层调用，里层照改 =#
+    @test length(hits("function f(x = g(; a = a))\n    return x\nend\n")) == 1
+
+    #= 缩完还是同一个调用 =#
+    body = """
+    target(x; a = 0, b = 0) = x + 10 * a + b
+
+    function calc()
+        a = 3
+        b = 4
+        return target(1; a = a, b = b)
+    end
+    """
+    withfile(body) do p
+        @test Base.invokelatest(loadf(p, :calc)) == 35
+        checkfile(p; only = id, correct = true, quiet = true)
+        txt = read(p, String)
+        @test occursin("target(1; a, b)", txt)
+        @test Base.invokelatest(loadf(p, :calc)) == 35
+    end
+end
+
+
+@testset "只打印某一层" begin
+    #= 这段同时带一个 error（二元运算符空格）和一个 warn（形参带类型） =#
+    body = "function h(x)\n    return x+1\nend\n"
+    withfile(body) do p
+        all3 = grab(() -> checkfile(p))
+        err  = grab(() -> checkfile(p; sev = :error))
+        wrn  = grab(() -> checkfile(p; sev = :warn))
+        inf  = grab(() -> checkfile(p; sev = :info))
+
+        @test occursin("二元运算符空格", all3) && occursin("形参带类型", all3)
+        @test occursin("二元运算符空格", err)
+        @test !occursin("形参带类型", err)
+        @test occursin("只看 error，共 1 处", err)
+        @test occursin("形参带类型", wrn)
+        @test !occursin("二元运算符空格", wrn)
+        @test occursin("这一层没有", inf)
+        #= 合计永远按全部算，不看只看哪一层 =#
+        @test occursin("合计 2 处：error 1 / warn 1", err)
+        @test_throws ArgumentError checkfile(p; sev = :nope)
+    end
+end
+
+
 @testset "运算符不是二元运算的七种情形" begin
     sp = Symbol("space-binary")
 
@@ -487,6 +572,68 @@ end
     @test textwidth(first(split(long, "\n"))) > 90
     withfile(long) do p
         @test !isempty(checkfile(p; only = sg, quiet = true))
+    end
+    #= 反过来：短签名被拆成多行，要并回一行 =#
+    split_short = "function gap(a::Int,\n             b::Int)\n    return a + b\nend\n"
+    withfile(split_short) do p
+        hits = checkfile(p; only = sg, quiet = true)
+        @test length(hits) == 1
+        checkfile(p; only = sg, correct = true, quiet = true)
+        @test read(p, String) == "function gap(a::Int, b::Int)\n    return a + b\nend\n"
+    end
+end
+
+
+@testset "调用能一行就一行" begin
+    cl = Symbol("call-oneline")
+    #= 拆开写的调用放得下就并回去 =#
+    broken = "run() = f(x; correct, only,\n           quiet)\n"
+    withfile(broken) do p
+        hits = checkfile(p; only = cl, quiet = true)
+        @test length(hits) == 1
+        checkfile(p; only = cl, correct = true, quiet = true)
+        @test read(p, String) == "run() = f(x; correct, only, quiet)\n"
+    end
+    #= 已经是一行、或并完超过 90 列的，不报 =#
+    withfile("run() = f(x; correct, only, quiet)\n") do p
+        @test isempty(checkfile(p; only = cl, quiet = true))
+    end
+    wide = "run() = f(" * join(("argument" * string(k) for k ∈ 1:8), ", ") * ",\n           tail)\n"
+    withfile(wide) do p
+        @test isempty(checkfile(p; only = cl, quiet = true))
+    end
+    #= 注释里、运算符后面的换行不并（并了会改语义或吃掉注释） =#
+    withfile("run() = f(a,  # 说明\n           b)\n") do p
+        vs = checkfile(p; only = cl, quiet = true)
+        @test isempty(vs)
+    end
+    withfile("run() = f(a &&\n           b)\n") do p
+        @test isempty(checkfile(p; only = cl, quiet = true))
+    end
+    #= if / while 后面那对括号不是调用 =#
+    withfile("run(a) = if (\n    a,\n)\n    a\nend\n") do p
+        @test isempty(checkfile(p; only = cl, quiet = true))
+    end
+    #= 定义签名归 signature-multiline 管，这里不重复报 =#
+    withfile("function gap(a::Int,\n             b::Int)\n    return a\nend\n") do p
+        @test isempty(checkfile(p; only = cl, quiet = true))
+        @test length(checkfile(p; only = Symbol("signature-multiline"), quiet = true)) == 1
+    end
+    #= 并完还能跑 =#
+    body = """
+    add(a, b) = a + b
+
+    function calc()
+        return add(1,
+                   2)
+    end
+    """
+    withfile(body) do p
+        @test Base.invokelatest(loadf(p, :calc)) == 3
+        checkfile(p; correct = true, quiet = true)
+        txt = read(p, String)
+        @test occursin("return add(1, 2)", txt)
+        @test Base.invokelatest(loadf(p, :calc)) == 3
     end
 end
 
@@ -582,7 +729,248 @@ end
 end
 
 
+@testset "每个函数都有自己的 docstring" begin
+    miss = String[]
+    for f ∈ CodeStyle.walkpaths("src", ".jl")
+        src = CodeStyle.readsrc(f)
+        for it ∈ CodeStyle.finddefs(src)
+            it.start == it.anchor || continue
+            push!(miss, string(basename(f), ":", it.anchor, " ", it.name))
+        end
+    end
+    @test isempty(miss)
+    #= docstring 与定义之间不留空行，改完仍然紧贴 =#
+    gap = "\"\"\"\n    g()\n\n摘要\n\"\"\"\n\n\nfunction g()\n    return 1\nend\n"
+    withfile(gap) do p
+        checkfile(p; only = Symbol("docstring-attach"), correct = true, quiet = true)
+        @test read(p, String) == "\"\"\"\n    g()\n\n摘要\n\"\"\"\nfunction g()\n    return 1\nend\n"
+    end
+    #= 赋值块串的收尾行不能被当成 docstring 开头：那样会一路配到文件末尾 =#
+    block = "s = \"\"\"\n    正文\n    \"\"\"\n\n\nfunction k(x)\n    return x\nend\n"
+    withfile(block) do p
+        @test isempty(checkfile(p; only = Symbol("docstring-attach"), quiet = true))
+        @test isempty(checkfile(p; only = Symbol("docstring-indent"), quiet = true))
+        @test isempty(checkfile(p; only = Symbol("docstring-period"), quiet = true))
+    end
+end
+
+
 @testset "本仓库自己合规范" begin
     root = dirname(@__DIR__)
     @test isempty(checkdir(joinpath(root, "src"); quiet = true))
+    #= examples/ 下的审计脚本是给人看的示范，也得过自己这关 =#
+    @test isempty(checkdir(joinpath(root, "examples"); quiet = true))
+end
+
+
+# ── 改别人仓库时「不许误杀」的回归网 ──────────────────────────────────────
+#= 自动修正只许动空白与排版：下面每一条都是审计里真把代码改坏过的写法，
+#  要求「改完语法树不变」「改完不再报可修」「再改一遍一个字节不动」 =#
+
+#= 有意改变语义表示的规则：值等价，但不是同一棵树，比较时跳过 =#
+const SEMANTIC = Symbol[Symbol("operator-ascii"), Symbol("nothing-compare"),
+                        Symbol("kwarg-shorthand"), Symbol("docstring-indent"),
+                        Symbol("docstring-period"), Symbol("docstring-attach")]
+
+#= 比两棵树，剔掉 LineNumberNode——改空白当然会动行号 =#
+sameast(a::Any, b::Any) = isequal(a, b)
+
+function sameast(a::Expr, b::Expr)
+    a.head === b.head || return false
+    la = Any[x for x ∈ a.args if !(x isa LineNumberNode)]
+    lb = Any[x for x ∈ b.args if !(x isa LineNumberNode)]
+    length(la) == length(lb) || return false
+    return all(sameast(x, y) for (x, y) ∈ zip(la, lb))
+end
+
+sameast(a::Expr, b::Any) = false
+sameast(a::Any, b::Expr) = false
+
+
+#= 审计抓到的、曾经会改坏别人代码的写法，逐条留样 =#
+const SAFE = [
+    #  说明                                  样本
+    ("有理数字面量",      "x = 1//2\n"),
+    ("矩阵分列",          "m = [16.0+0.0im  -4.0+4.0im]\n"),
+    ("广播点与限定访问",  "v = a.*b'\nimport Base.*\n"),
+    ("前缀字符串字面量",  "t = MIME\"text/plain\"()\nr = r\"\\d+\"\n"),
+    ("插值后的元组",      "s = \"\$dimension (1.0, 1)\"\n"),
+    ("宏参数",            "@recipe IntervalPlot (interval,) begin\n    1\nend\n"),
+    ("运算符当函数名",    "@inline +(a::Int) = a\nmacro >(exs...)\n    esc(exs[1])\nend\n"),
+    ("值位置的运算符",    "f = all(col -> ==(length(x))(length(y)), cols)\n"),
+    ("引用符号",          "q = :(*)\nw = :≤\nu = Base.:+\n"),
+    ("自定义长算子",      "markershape --> :auto\n"),
+    ("十六进制浮点",      "h = 0x1.d2a51dbd7194fp-6\n"),
+    ("宏后的一元负号",    "@assert -0.5 <= a\n"),
+    ("关键字 in",         "for x in y\n    println(x)\nend\n"),
+    ("in 当方法名",       "in(key, v::Base.KeySet) = key ∈ v\n"),
+    ("块注释与字符串",    "#= a+b 与 x->y =#\ns = \"a+b  #= 不是注释 =#\"\nc = `echo a+b`\n"),
+    ("单行 docstring",    "\"doc\"\nfunction f()\n    return 1\nend\n"),
+    ("字符字面量的引号",  "c = '\"'\nd = 'x'\n"),
+    ("对齐已就位",        join(["mutable struct Arc{D,I,O,W}",
+                                "    next :: D  # 去哪",
+                                "    i    :: I  # 输入",
+                                "    w    :: W  # 权重",
+                                "end"], "\n") * "\n"),
+    #= 块串的收尾三引号长在行首，别把它当成新 docstring 的起点 =#
+    ("块串收尾三引号",    "const DOC = raw\"\"\"\n正文\n\"\"\"\n\nfunction f()\n    return 1\nend\n"),
+    #= 掩码把字符串换成空格后，`var\"…\"` 后面那个 :: 看着像多打了空格 =#
+    ("转义符号后的类型注解", "@cenum var\"##Ctag#1\"::UInt32 begin\n    A = 0\nend\n"),
+]
+
+@testset "改完语法树不变" begin
+    for (what, text) ∈ SAFE
+        withfile(text) do p
+            ex  = Meta.parseall(text)
+            checkfile(p; correct = true, skip = SEMANTIC, quiet = true)
+            got = read(p, String)
+            @test sameast(ex, Meta.parseall(got))
+            #= 改完还得收敛：不许留「报了却改不动」的残留 =#
+            left = [v for v ∈ checkfile(p; skip = SEMANTIC, quiet = true) if !isnothing(v.fix)]
+            @test isempty(left)
+            #= 幂等：再改一遍一个字节都不许动 =#
+            checkfile(p; correct = true, skip = SEMANTIC, quiet = true)
+            @test read(p, String) == got
+        end
+    end
+    #= 引用符号 `: *` 这种写法一解析就带 ParseError 对象，树没法比，只比「一个字节没动」 =#
+    withfile("s = : *\nt = : ?\n") do p
+        checkfile(p; correct = true, skip = SEMANTIC, quiet = true)
+        @test read(p, String) == "s = : *\nt = : ?\n"
+    end
+end
+
+
+@testset "文件形态的边角" begin
+    #= 空文件保持空；只有空行的文件不炸 =#
+    withfile("") do p
+        checkfile(p; correct = true, quiet = true)
+        @test read(p, String) == ""
+    end
+    withfile("\n\n\n") do p
+        checkfile(p; correct = true, quiet = true)
+        @test isfile(p)
+    end
+    #= BOM 保留，且只留一个 =#
+    withfile("\ufeffmodule B\na=1+2\nend\n") do p
+        checkfile(p; correct = true, quiet = true)
+        txt = read(p, String)
+        @test startswith(txt, "\ufeff")
+        @test count(==('\ufeff'), txt) == 1
+    end
+    #= 非法 UTF-8 不许把一次目录扫描炸掉 =#
+    dir = mktempdir()
+    bad = joinpath(dir, "bad.jl")
+    write(bad, UInt8[0x6d, 0x20, 0x3d, 0x20, 0xff, 0xfe, 0x0a])
+    @test checkfile(bad; correct = true, quiet = true) isa Vector
+end
+
+
+@testset "md 文件走 md 规则" begin
+    #= 直接对 .md 调 checkfile 时不能套代码规则，否则 URL 里的 - 与 = 会被拆开 =#
+    md  = "[![][docs-stable-img]][docs-stable-url]\n"
+    dir = mktempdir()
+    p   = joinpath(dir, "README.md")
+    write(p, md)
+    checkfile(p; correct = true, quiet = true)
+    @test read(p, String) == md
+end
+
+
+@testset "只改点名的那一个函数" begin
+    body = "module S\na=1+2\nfunction only(x::Int)\n    y=x*2\n    z= y+1\n    return z\nend\nb=3+4\nend\n"
+    withfile(body) do p
+        ex = Meta.parseall(body)
+        checkfunction(p, "only"; correct = true, quiet = true)
+        txt = read(p, String)
+        @test sameast(ex, Meta.parseall(txt))
+        @test occursin("    y = x * 2\n    z = y + 1\n", txt)   #= 函数里都改到 =#
+        @test occursin("a=1+2", txt) && occursin("b=3+4", txt)  #= 函数外一个字节不动 =#
+    end
+end
+
+
+@testset "护栏拦得住坏规则" begin
+    #= 拿一条故意改坏的规则喂 scanfile：语法树一变就得撤回，一个字都不许落盘 =#
+    text = "module G\nx = a + b\nend\n"
+    #= 假规则：把第一个加号改成减号，改完再扫就没有加号了 =#
+    fake(id::Symbol) = CodeStyle.Rule(id, "假规则", "test", :error, true,
+                                      src -> begin
+                                          ci = findfirst(==('+'), src.chars)
+                                          isnothing(ci) && return Violation[]
+                                          return [CodeStyle.viol(src, id, ci, "把加号改成减号";
+                                                                 fix = "-", span = ci:ci)]
+                                      end)
+    got, out, n = CodeStyle.scanfile("t.jl", text, [fake(Symbol("fake-bad"))], nothing, true)
+    @test got == text && n == 0                                  #= 撤回后一个字节没动 =#
+    @test any(v -> v.rule === Symbol("autofix-guard"), out)      #= 报出来了 =#
+    #= 语义白名单里的规则不受这条限制，改完允许语法树不同 =#
+    got2, out2, n2 = CodeStyle.scanfile("t.jl", text, [fake(Symbol("kwarg-shorthand"))], nothing, true)
+    @test got2 == "module G\nx = a - b\nend\n" && n2 == 1
+    @test !any(v -> v.rule === Symbol("autofix-guard"), out2)
+end
+
+
+@testset "一批里混进一条坏改动：坏的拒改，其余照改" begin
+    #= 整批一起撤会把同一条规则在这个文件里的正经活全废掉，
+    #  外面就看见「改完还报」；所以要退回逐条试，只扔坏的那条 =#
+    text = "module G\nx = a+b\ny = a+b\nend\n"
+    fake(id::Symbol) = CodeStyle.Rule(id, "假规则", "test", :error, true,
+                                      src -> begin
+                                          out = Violation[]
+                                          for i ∈ 1:length(src.lines)
+                                              r = src.lines[i]
+                                              t = String(src.chars[r])
+                                              k = findfirst(==('+'), t)
+                                              isnothing(k) && continue
+                                              if occursin("y", t[1:(k - 1)])
+                                                  #= 坏改动：把这一行的定义名换掉，语义就变了 =#
+                                                  cj = r.start + findfirst(==('y'), t) - 1
+                                                  push!(out, CodeStyle.viol(src, id, cj, "改名字";
+                                                                            fix = "z",
+                                                                            span = cj:cj))
+                                              elseif k > 1 && t[k - 1] ≠ ' '
+                                                  #= 正经活：加号两侧补空格，补完就不会再报 =#
+                                                  ci = r.start + k - 1
+                                                  push!(out, CodeStyle.viol(src, id, ci, "补空格";
+                                                                            fix = " + ",
+                                                                            span = ci:ci))
+                                              end
+                                          end
+                                          return out
+                                      end)
+    got, out, n = CodeStyle.scanfile("t.jl", text, [fake(Symbol("fake-mix"))], nothing, true)
+    @test got == "module G\nx = a + b\ny = a+b\nend\n"          #= 安全的改了，危险的原样 =#
+    @test n == 1
+    @test count(v -> v.rule === Symbol("autofix-guard"), out) == 1
+    @test sameast(Meta.parseall(text), Meta.parseall(got))
+end
+
+
+@testset "函数片扩到能解析为止" begin
+    #= `codeflavor = if …` 这种行内开块让 blockend 少算一层，
+    #  切出来的函数片会缺最后那个 end；扩片之后才谈得上比语法树 =#
+    body = join(["module M",
+                 "x=1",
+                 "function f(a::Int)",
+                 "    codeflavor = if a > 1",
+                 "        a",
+                 "    else",
+                 "        a+1",
+                 "    end",
+                 "    y = codeflavor+1",
+                 "    return y",
+                 "end",
+                 "z=2+3",
+                 "end",
+                 ""], "\n")
+    withfile(body) do p
+        ex = Meta.parseall(body)
+        @test isnothing(CodeStyle.astof(join(split(body, '\n')[3:8], "\n")))  #= 原始片的确是半截 =#
+        checkfunction(p, "f"; correct = true, quiet = true)
+        txt = read(p, String)
+        @test sameast(ex, Meta.parseall(txt))                    #= 整文件语法树不变 =#
+        @test occursin("    y = codeflavor + 1\n", txt)          #= 函数里改到了 =#
+        @test occursin("z=2+3\n", txt)                           #= 函数外没动 =#
+    end
 end

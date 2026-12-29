@@ -46,16 +46,27 @@ checkfunction("src/kernel.jl", "solvesystem"; correct = true)
 | `only` | 只跑一条（`only = :space-binary`）或一组（`only = [:space-binary, :space-call]`） |
 | `skip` | 跳过若干条规则 |
 | `quiet::Bool = false` | 不打印报告，只返回违规列表 |
+| `sev = :all` | 只印某一层：`:error` / `:warn` / `:info`，缺省 `:all` 全印 |
 
 返回值是 `Vector{Violation}`，`correct = true` 时返回的是**改完之后仍然剩下的**违规，
 所以「改干净了」的表现就是返回空数组。
+
+`sev` 只影响打印，不影响 `correct`：抹掉哪一层都还是照规矩改。末尾的合计永远按全部
+违规算，`sev ≠ :all` 时另外多印一行「只看 xxx，共 N 处」。
+
+```julia
+checkdir("src"; sev = :error)   # 只把 error 印出来，警告和提醒先咽掉
+```
 
 ## 命令行
 
 ```powershell
 julia --project=. -m CodeStyle src
 julia --project=. -m CodeStyle src/kernel.jl --correct
+julia --project=. -m CodeStyle src --warn
 ```
+
+开关：`--correct` 边报边改，`--error` / `--warn` / `--info` 只印那一层。
 
 ## 报告长这样
 
@@ -83,7 +94,7 @@ julia --project=. -m CodeStyle src/kernel.jl --correct
 
 ## 规则清单
 
-31 条代码规则 + 9 条 markdown 规则，逐条对应到规范小节，见
+34 条代码规则 + 9 条 markdown 规则，逐条对应到规范小节，见
 [docs/rules.md](docs/rules.md)。自查清单：
 
 ```julia
@@ -106,6 +117,8 @@ ruleof(:space-binary)   # 单条的元信息（标题、出处、严重级、能
   不写 `function` 的定义就不查，0 行也行；`module` 头后面也不查。
 - **拆签名只看宽度**：函数签名那一行超过 90 列才要求一行一个参数，参数个数不参与判断，
   所以 `function WFST(::N, ::N, ::I, ::O, ::W) where {N, I, O, W}` 一行写完是对的。
+  反过来，**并回一行 ≤ 90 列的签名必须并回去**，调用同理（`call-oneline`）：
+  `append!(out, checkdoc(f; correct, only, skip, quiet, sev))` 就是一行，拆开写的会被并回。
 - **module 里照样查**：模块体不再被当成一个整块跳过，里面的函数名、形参、空行都会检查。
 - **横幅只报不改**：`docs/code-style.md` 里的「制表符」指 `┍ ┝ ┕` 那圈框线，
   所以查的是框宽不超 82 列、内容不出框、三行框线等宽；框里是人写的说明文字，
@@ -118,9 +131,71 @@ ruleof(:space-binary)   # 单条的元信息（标题、出处、严重级、能
   另外 `->` 只补两侧空格、`-` 与 `>` 绝不拆；`{}` 里的类型参数、运算符当函数名
   （`Base.:*`、`∪`）、字典的 `=>`、运算符当值用、行尾续行的运算符都不补空格；
   `^` 两侧完全不查，`⊻=`、`∘=` 这类复合赋值的等号也不碰。
+- **关键字参数只留名字**：调用处 `f(x; a = a)` 缩成 `f(x; a)`（Julia 1.5 起支持），
+  但只在分号之后认，且定义处 `f(; a = a)` 不碰——前者缩了会变成位置参数，
+  后者缩了会从「可选」变「必填」。
 - **改完复扫**：`correct = true` 时同一条规则循环改到不再报（上限 6 轮），
-  避免「改完 A 又弄脏 B」的连锁。
+  并且整张规则表也整轮重跑到文本不再变——后一条规则插了空行、挪了对齐列之后，
+  前一条规则可能又有了活干，只跑一遍会留下「改完还报」的残留。
+- **认不准就不动手**：这条库要拿去改别人的仓库，所以凡是「可能是代码、也可能不是」的写法
+  一律跳过：方括号里的分列空格（`[a  -b]`）、宏行（宏参数怎么切由宏自己解释）、
+  `import Base.*` 这种限定访问、`: *` 引用符号、`-->` 自定义长算子、`1//2` 有理数、
+  `MIME"text/plain"()` 前缀字符串、`var"…"::T` 这种字符串后跟 `::`、块串收尾的那行三引号、
+  字符串与块注释里的内容，都原样保留。
+- **改完比语法树，库自己也比**：`src/guard.jl` 把这层比较做进了运行时的修复循环——
+  一条规则动手之前先存一份 `Meta.parseall` 的树，改完再取一份，剔掉 `LineNumberNode`
+  后逐层比 `head` 与 `args`；对不上就撤回这次改动、报一条 `autofix-guard`，文件保持原样。
+  所以拿着 `correct = true` 去改别人的仓库，最坏结果是「这次没改」，不会是「改完语义变了」。
+  测试里另有同一套比法跑刁钻样本；审计时跑在 41 个真实第三方包的 470 个 `.jl` 上，
+  结果 `470/470 语法树不变`、护栏零误报。有意改变语义表示的六条规则（`operator-ascii`、
+  `nothing-compare`、`kwarg-shorthand`、三条 `docstring-*`）列在 `SEMANTIC` 白名单里，
+  不进这个比较；其余纯空白规则必须做到一字节不差。
+- **幂等**：同一份文件连改两遍，第二遍一个字节都不动。
+- **入口分流**：`checkfile` 收到 `.md` 会自动转 `checkdoc`——代码规则套到 markdown 上
+  会把 URL 里的 `-`、`/`、`=` 全拆开。`checkfunction` 是把那个函数的几行切出来单独改、
+  改完拼回去，所以函数外一个字节都不会动；切片先往外扩到「这片自己解析得干净」为止
+  （`x = if …` 这种行内开块会让块尾少算一行，片就缺个 `end`），扩不到就只报不改。
+- **解析不需要作用域**：比语法树用的 `Meta.parseall` 只认语法，宏不展开、类型与名字不查，
+  所以函数里引用没 `include` 进来的结构体、没定义的宏，都不影响解析；只有文本本身是半截的
+  才解析不了。
+- **自己给自己写文档**：`src/` 里每个函数、每个结构体、每个常量都带 docstring，
+  按 `docs/code-style.md § Docstring 规范` 来：签名行缩进四格、一句话摘要用祈使句且
+  不加句号、有输出的例子连真实输出一起写；测试里有一项「`src/` 下没有缺 docstring 的函数」。
 - **自己过自己**：`Pkg.test()` 里包含「本仓库 `src/` 在自身规则下零违规」这一项。
+
+## 怎么跑审计
+
+`test/runtests.jl` 里那套是「每条规则的正反例」；真正要证明「拿去改别人的仓库不会出事」，
+靠 `examples/` 下这三个审计脚本。它们都用库自己的 `CodeStyle.astof` / `CodeStyle.sameast`
+比语法树，**硬指标不达标就以退出码 1 结束**，可以直接挂 CI。三个都只往系统临时目录里写副本，
+不动你的文件、不联网。
+
+```powershell
+# 1 44 条刁钻语料：1//2、矩阵分列、--> 、MIME"…"()、十六进制浮点、宏后负号、==ₜ……
+julia --project=. examples/audit-corpus.jl
+
+# 2 本机真实的第三方包（默认 ~/.julia/packages 全跑，第二个参数可限文件数）
+julia --project=. examples/audit-real.jl
+julia --project=. examples/audit-real.jl "C:\Users\你\.julia\packages" 200
+
+# 3 专查 checkfunction 那条路：切片能不能解析、改完整文件语法树变不变
+julia --project=. examples/audit-slices.jl
+```
+
+怎么读输出、什么叫失败，每个脚本开头的注释块里都写全了；这里只记硬指标：
+
+| 脚本 | 正常输出 | 硬指标 |
+| --- | --- | --- |
+| `audit-corpus.jl` | `语料 44 条，问题 0 条` | 问题 0 |
+| `audit-real.jl` | `语法树不变的 N 个，变了的 0 个，读不进来跳过 0 个` | 变了的 0、跳过 0 |
+| `audit-slices.jl` | `checkfunction 改动了 N 个文件，整文件语法树变了的 0 个` | 变了的 0 |
+
+`audit-real.jl` 的「改完仍报」那一栏**不判失败**：那些条目都带着自动修正，但护栏算过、
+改上去语法树会变，于是当场撤回、别的照改——文件是安全的，只是这几处没动。它是个告警栏，
+数字越少越好，涨了就说明有规则在别人代码上认错了。
+`audit-slices.jl` 里「扩片后仍解析不干净」那几个同样不算失败——它们走的是「只报不改」；
+`audit-real.jl` 里各规则的命中数用来看「谁想在别人代码上动刀、动多少刀」，
+新加规则时先看这个数心里有底。
 
 ## 目录
 
@@ -132,10 +207,15 @@ src/defs.jl           轻量定义解析：块边界、顶层条目、签名实�
 src/layout.jl         版面视图：括号深度、续行、结构体区间、重建行
 src/fix.jl            按 span 拼接修复
 src/report.jl         报告与出处打印
+src/guard.jl          自检护栏：改完比语法树，变了就撤回
 src/query.jl          四级入口 + 目录遍历 + 命令行
 src/rules/*.jl        各条规则，注册顺序 = 执行顺序
 docs/code-style.md    代码规范（规则出处）
 docs/md-style.md       markdown / LaTeX 规范（规则出处）
 docs/rules.md         规则 → 规范小节 对照表
 test/runtests.jl      逐条规则的正反例 + 四级入口 + 自检
+examples/audit-corpus.jl  审计：44 条刁钻语料，改完比语法树、比收敛
+examples/audit-real.jl    审计：本机真实第三方包整库改一遍，比语法树
+examples/audit-slices.jl  审计：函数片能不能解析、checkfunction 改完整文件语法树变不变
+tmp/                      自己的临时脚本放这里（已 gitignore，不入库）
 ```

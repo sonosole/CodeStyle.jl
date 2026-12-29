@@ -17,12 +17,17 @@ const KEYWORDS = Set{String}(["if", "elseif", "else", "while", "for", "function"
                               "primitive", "mutable", "const", "local", "global", "using",
                               "import", "export", "include", "end", "true", "false", "break",
                               "continue"])
-
+#= `in` 不在里面：它既是关键字也是函数，`in(x, s)`、`in (key, v) = …` 都是正常写法 =#
 const KWPREFIX = Set{String}(["if", "elseif", "while", "for", "return", "let", "do", "catch",
-                              "where", "in", "and", "or", "not"])
-
-
+                              "where", "and", "or", "not"])
 #= 词法上的标识符：字母/数字/_/!，允许 Unicode =#
+
+
+"""
+    wordat(v::Vector{Char}, k::Int)
+
+Return the identifier that starts at `k`, empty when none does
+"""
 function wordat(v::Vector{Char}, k::Int)
     isletter(v[k]) || v[k] == '_' || return ""
     s = k
@@ -34,11 +39,53 @@ function wordat(v::Vector{Char}, k::Int)
 end
 
 
+#= 这个词是不是某个宏的参数：`x = @eval f (y)` 里的 `f` 就是 =#
+"""
+    aftermacro(v::Vector{Char}, s::Int)
+
+Test whether the word at `s` is an argument of a macro whose name sits just to its left
+"""
+function aftermacro(v::Vector{Char}, s::Int)
+    k = s - 1
+    while k ≥ 1 && v[k] == ' '
+        k -= 1
+    end
+    stop = k
+    while k ≥ 1 && (isletter(v[k]) || isdigit(v[k]) || v[k] ∈ ('_', '!'))
+        k -= 1
+    end
+    return k ≥ 1 && v[k] == '@' && k < stop
+end
+
+
+#= 宏调用那一行里，`f (x)` 是宏的两个参数，不是调用 =#
+"""
+    macrouseline(v::Vector{Char})
+
+Test whether the line carries a macro call, so `f (x)` there may mean two macro arguments
+"""
+function macrouseline(v::Vector{Char})
+    for k ∈ 1:(length(v) - 1)
+        v[k] == '@' || continue
+        (isletter(v[k + 1]) || v[k + 1] == '_') && return true
+    end
+    return false
+end
+
+
 #= 调用与索引：f (x) → f(x)，E [q] → E[q] =#
+"""
+    rnspacecall(src::Src)
+
+Report a space between a function name and its call or index bracket, `f (x)` becoming `f(x)`
+
+`@recipe IntervalPlot (interval,) begin` 这类宏调用整行不碰：那里的空格分的是宏参数。
+"""
 function rnspacecall(src::Src)
     out = Violation[]
     for i ∈ 1:length(src.lines)
         v = mvec(src, i)
+        macrouseline(v) && continue
         k = 1
         while k ≤ length(v)
             w = wordat(v, k)
@@ -53,8 +100,14 @@ function rnspacecall(src::Src)
                 j += 1
             end
             (j > k && j ≤ length(v) && v[j] ∈ ('(', '[')) || continue
+            #= 间隔里只要有一个字符不属于代码（`MIME"text/plain"()`、`r"…"(x)` 那种
+               前缀字符串），删掉空格就把字面量一起删了 =#
+            all(p -> src.code[src.lines[i].start + p - 1], k:(j - 1)) || continue
             prev = s > 1 ? v[s - 1] : ' '
-            prev ∈ ('@', '.', ':', '\'') && continue
+            #= `$dimension (1.0, 1)` 是插值后面接元组，不是调用 =#
+            prev ∈ ('@', '.', ':', '\'', '$') && continue
+            #= 宏名后面的词是宏参数，并成调用就改了宏收到的参数 =#
+            aftermacro(v, s) && continue
             w ∈ KEYWORDS && continue
             ci = src.lines[i].start + k - 1
             push!(out, viol(src, SPCALL, ci, "函数调用与索引不加空格：$w" * string(v[j]),
@@ -66,6 +119,11 @@ end
 
 
 #= 关键字后留空格：if(a) → if (a) =#
+"""
+    rnspacekeyword(src::Src)
+
+Report a keyword glued to its bracket, `if(a)` becoming `if (a)`
+"""
 function rnspacekeyword(src::Src)
     out = Violation[]
     for i ∈ 1:length(src.lines)
@@ -96,6 +154,13 @@ end
 
 
 #= 类型注解贴紧：x :: T → x::T（结构体字段除外） =#
+"""
+    rntypeannospace(src::Src)
+
+Report padded type annotations outside structs, `x :: T` becoming `x::T`
+
+结构体字段的 `::` 反过来要留空格并对齐成列，那一段归 `struct-align` 管，这里跳过。
+"""
 function rntypeannospace(src::Src)
     out   = Violation[]
     spans = structspans(src)
@@ -107,6 +172,9 @@ function rntypeannospace(src::Src)
             want = string(v[a]) * "::"
             got == want && continue
             ci = src.lines[i].start + a - 1
+            #= 掩码把字符串换成了空格：`var"##Ctag#232"::UInt32` 看着就像 `var    ::`，
+            #  间隔里有非代码字符就不是「多打的空格」，跳过 =#
+            all(j -> src.code[ci + (j - a)], (a + 1):(b - 2)) || continue
             push!(out, viol(src, SPANN, ci, "类型注解 :: 两侧不加空格",
                             fix = want, span = ci:(ci + length(got) - 1)))
         end

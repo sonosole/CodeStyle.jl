@@ -18,6 +18,11 @@ const MDGAPCOD = Symbol("md-space-code")
 
 
 #= 围栏行与围栏内的行 =#
+"""
+    fences(src::Src)
+
+Mark the code fence lines and everything inside them
+"""
 function fences(src::Src)
     infence = falses(length(src.lines))
     on      = false
@@ -35,6 +40,11 @@ end
 
 
 #= 行内反引号区间：里面是代码示例，公式与宏的规矩不适用 =#
+"""
+    codespans(v::Vector{Char})
+
+Return the ranges covered by inline code spans, backtick runs matched in pairs
+"""
 function codespans(v::Vector{Char})
     sp = Tuple{Int, Int}[]
     k  = 1
@@ -73,6 +83,11 @@ end
 
 
 #= 字符位置 k 是否落在某个反引号区间里 =#
+"""
+    incode(sp::Vector{Tuple{Int, Int}}, k::Int)
+
+Test whether position `k` falls inside one of the inline code spans
+"""
 function incode(sp::Vector{Tuple{Int, Int}}, k::Int)
     for (a, b) ∈ sp
         a ≤ k ≤ b && return true
@@ -82,6 +97,11 @@ end
 
 
 #= 行内 $ 的位置：跳过 $$、转义与反引号里的示例 =#
+"""
+    dollars(v::Vector{Char})
+
+Return the positions of inline formula dollars, skipping `\$\$`, escapes and code spans
+"""
 function dollars(v::Vector{Char})
     pos = Int[]
     sp  = codespans(v)
@@ -105,6 +125,11 @@ function dollars(v::Vector{Char})
 end
 
 
+"""
+    rnmddollar(src::Src)
+
+Report a space just inside an inline formula's `\$` and delete it
+"""
 function rnmddollar(src::Src)
     out  = Violation[]
     fnce = fences(src)
@@ -133,6 +158,11 @@ function rnmddollar(src::Src)
 end
 
 
+"""
+    rnmddoublebackslash(src::Src)
+
+Report a macro written with a doubled backslash, which is a line break in LaTeX
+"""
 function rnmddoublebackslash(src::Src)
     out  = Violation[]
     fnce = fences(src)
@@ -157,6 +187,11 @@ function rnmddoublebackslash(src::Src)
 end
 
 
+"""
+    rnmdescapeddot(src::Src)
+
+Report a dot escaped inside a heading
+"""
 function rnmdescapeddot(src::Src)
     out  = Violation[]
     fnce = fences(src)
@@ -176,6 +211,11 @@ function rnmdescapeddot(src::Src)
 end
 
 
+"""
+    rnmdspan(src::Src)
+
+Report an inline formula whose `\$` is left unpaired on the line
+"""
 function rnmdspan(src::Src)
     out  = Violation[]
     fnce = fences(src)
@@ -226,11 +266,21 @@ registermd!(Rule(MDSPAN,
 
 
 #= 块的前后各要一个空行：表格、标题、代码段 =#
+"""
+    GAPWHAT
+
+Map a block kind to the rule id and the Chinese name used when its blank line is missing
+"""
 const GAPWHAT = Dict(:table   => (MDTBLANK, "表格"),
                      :heading => (MDHBLANK, "标题"),
                      :fence   => (MDFBLANK, "代码段"))
 
 
+"""
+    beforegap(src::Src, i::Int, kind::Symbol)
+
+Return the finding for a missing blank line before a block, `nothing` when it is there
+"""
 function beforegap(src::Src, i::Int, kind::Symbol)
     rid, what = GAPWHAT[kind]
     i ≤ 1 && return nothing
@@ -240,6 +290,11 @@ function beforegap(src::Src, i::Int, kind::Symbol)
 end
 
 
+"""
+    aftergap(src::Src, i::Int, kind::Symbol)
+
+Return the finding for a missing blank line after a block, `nothing` when it is there
+"""
 function aftergap(src::Src, i::Int, kind::Symbol)
     rid, what = GAPWHAT[kind]
     i ≥ length(src.lines) && return nothing
@@ -249,6 +304,11 @@ function aftergap(src::Src, i::Int, kind::Symbol)
 end
 
 
+"""
+    addgap!(out::Vector{Violation}, v::Union{Nothing, Violation})
+
+Append the finding when there is one
+"""
 function addgap!(out::Vector{Violation}, v::Union{Nothing, Violation})
     isnothing(v) || push!(out, v)
     return out
@@ -256,6 +316,11 @@ end
 
 
 #= 连续的表格行 =#
+"""
+    tableruns(src::Src, fnce::BitVector)
+
+Return the ranges of consecutive table rows outside code fences
+"""
 function tableruns(src::Src, fnce::BitVector)
     runs = UnitRange{Int}[]
     n    = length(src.lines)
@@ -274,6 +339,11 @@ end
 
 
 #= 连续的代码围栏行 =#
+"""
+    fenceruns(src::Src, fnce::BitVector)
+
+Return the ranges of consecutive fence lines
+"""
 function fenceruns(src::Src, fnce::BitVector)
     runs = UnitRange{Int}[]
     n    = length(src.lines)
@@ -292,6 +362,11 @@ end
 
 
 #= 标题行：`#` 到 `######` 加一个空格 =#
+"""
+    isheading(v::Vector{Char})
+
+Test whether the line is an ATX heading of at most six levels
+"""
 function isheading(v::Vector{Char})
     isempty(v) && return false
     v[1] == '#' || return false
@@ -304,6 +379,11 @@ function isheading(v::Vector{Char})
 end
 
 
+"""
+    rnmdtableblank(src::Src)
+
+Report a table without a blank line above and below it
+"""
 function rnmdtableblank(src::Src)
     out  = Violation[]
     fnce = fences(src)
@@ -315,6 +395,11 @@ function rnmdtableblank(src::Src)
 end
 
 
+"""
+    rnmdheadingblank(src::Src)
+
+Report a heading without a blank line above and below it
+"""
 function rnmdheadingblank(src::Src)
     out  = Violation[]
     fnce = fences(src)
@@ -327,6 +412,11 @@ function rnmdheadingblank(src::Src)
 end
 
 
+"""
+    rnmdfenceblank(src::Src)
+
+Report a code fence without a blank line above and below it
+"""
 function rnmdfenceblank(src::Src)
     out  = Violation[]
     fnce = fences(src)
@@ -359,12 +449,22 @@ registermd!(Rule(MDFBLANK,
 
 
 #= 汉字：CJK 统一表意文字与扩展 A =#
+"""
+    iscjk(c::Char)
+
+Test whether `c` is a CJK ideograph
+"""
 function iscjk(c::Char)
     return '\u3400' ≤ c ≤ '\u4DBF' || '\u4E00' ≤ c ≤ '\u9FFF' || '\uF900' ≤ c ≤ '\uFAFF'
 end
 
 
 #= 汉字和数字之间、汉字和行内代码之间各空一格 =#
+"""
+    rnmdnumbergap(src::Src)
+
+Report a Chinese character glued to a digit and put one space between them
+"""
 function rnmdnumbergap(src::Src)
     out  = Violation[]
     fnce = fences(src)
@@ -389,6 +489,11 @@ function rnmdnumbergap(src::Src)
 end
 
 
+"""
+    rnmdcodegap(src::Src)
+
+Report a Chinese character glued to an inline code span and put one space between them
+"""
 function rnmdcodegap(src::Src)
     out  = Violation[]
     fnce = fences(src)

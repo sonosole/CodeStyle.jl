@@ -14,15 +14,30 @@ const BANWIDE  = Symbol("banner-width")
 const BANTOP = r"^# ┍━+┑$"
 const BANMID = r"^# ┝━+┥$"
 const BANBOT = r"^# ┕━+┙$"
+"""
+    BANLIM
+
+Hold the widest banner in columns
+"""
 const BANLIM = 82
 
 
+"""
+    isborder(t::AbstractString)
+
+Test whether the line is one of the three banner borders
+"""
 function isborder(t::AbstractString)
     return occursin(BANTOP, t) || occursin(BANMID, t) || occursin(BANBOT, t)
 end
 
 
 #= 从顶行往下找横幅：到 ┕ 行为止，中途出现不像注释的行就不算横幅 =#
+"""
+    boxspan(src::Src, i::Int)
+
+Return the lines of the banner that opens on line `i`, `nothing` when it never closes
+"""
 function boxspan(src::Src, i::Int)
     n = length(src.lines)
     j = i + 1
@@ -37,6 +52,11 @@ end
 
 
 #= 所有文件头横幅的位置 =#
+"""
+    boxspans(src::Src)
+
+Return the lines of every banner in the file
+"""
 function boxspans(src::Src)
     spans = UnitRange{Int}[]
     n     = length(src.lines)
@@ -59,6 +79,11 @@ end
 
 
 #= 横幅里三行边框要一样宽 =#
+"""
+    rnbanner(src::Src)
+
+Report a banner whose three borders differ in width, without redrawing it
+"""
 function rnbanner(src::Src)
     out = Violation[]
     for sp ∈ boxspans(src)
@@ -72,6 +97,11 @@ end
 
 
 #= 横幅不超过 82 列，框里每行也不许超出框宽 =#
+"""
+    rnbannerwidth(src::Src)
+
+Report a banner wider than `BANLIM` or a line sticking out of its frame
+"""
 function rnbannerwidth(src::Src)
     out = Violation[]
     for sp ∈ boxspans(src)
@@ -93,6 +123,11 @@ function rnbannerwidth(src::Src)
 end
 
 
+"""
+    rnfileheader(src::Src)
+
+Report a file header that is not followed by exactly two blank lines
+"""
 function rnfileheader(src::Src)
     out = Violation[]
     n   = length(src.lines)

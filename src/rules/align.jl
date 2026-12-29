@@ -11,17 +11,39 @@ const STRUCTALIGN = Symbol("struct-align")
 const ASSIGNALIGN = Symbol("assign-align")
 const CMTALIGN    = Symbol("comment-align")
 
+"""
+    FIELDPAT
+
+Match a struct field line as `name :: type`, the leading indentation captured too
+"""
 const FIELDPAT = r"^(\s*)([\p{L}_][\p{L}\p{N}_!]*)\s*::\s*(.+?)\s*$"
+
+"""
+    ASSIGNPAT
+
+Match an assignment line as `name = value`, the trailing comment excluded
+"""
 const ASSIGNPAT = r"^(\s*)([\p{L}_][\p{L}\p{N}_!\.]*)\s*=(?![=>])\s*(.+?)\s*$"
+
 const EQFORBID = Set{Char}(collect("<>=!+-*/\\^&|~?"))
 
 
+"""
+    rstrstrip(src::Src, i::Int)
+
+Return the code part of line `i` without its trailing spaces
+"""
 function rstrstrip(src::Src, i::Int)
     return rstrip(lcode(src, i))
 end
 
 
 #= 结构体字段的 :: 与行尾注释对齐 =#
+"""
+    rnstructalign(src::Src)
+
+Report struct fields whose `::` or trailing `#` do not line up in one column
+"""
 function rnstructalign(src::Src)
     out = Violation[]
     for (a, b) ∈ structspans(src)
@@ -50,6 +72,11 @@ end
 
 
 #= 一行是否形如 `name = 右式`，返回名字与等号下标 =#
+"""
+    assignline(src::Src, i::Int)
+
+Describe line `i` when it reads `name = value`, `nothing` otherwise
+"""
 function assignline(src::Src, i::Int)
     mv = mvec(src, i)
     m  = match(ASSIGNPAT, String(mv))
@@ -66,6 +93,11 @@ end
 
 
 #= 连续赋值的 = 对齐成列 =#
+"""
+    rnassignalign(src::Src)
+
+Report a run of consecutive assignments whose `=` do not line up in one column
+"""
 function rnassignalign(src::Src)
     out  = Violation[]
     cont = contmarks(src)
@@ -85,7 +117,7 @@ function rnassignalign(src::Src)
                 fin  = src.lcmt[k] == 0 ? length(ov) : src.lcmt[k] - src.lines[k].start
                 rhs  = strip(String(ov[(x.eq + 1):fin]))
                 body = String(x.lead) * rpad(String(x.name), w) * " = " * rhs
-                want = rebuildline(src, k, body)
+                want = rebuildline(src, k, body; gap = cmtgap(src, k))
                 want == rline(src, k) && continue
                 r = src.lines[k]
                 push!(out, viol(src, ASSIGNALIGN, r.start, "连续赋值的 = 对齐成列",
@@ -99,6 +131,11 @@ end
 
 
 #= 行尾注释的 # 对齐到同一列 =#
+"""
+    rncmtalign(src::Src)
+
+Report a run of trailing comments whose `#` do not line up in one column
+"""
 function rncmtalign(src::Src)
     out  = Violation[]
     cont = contmarks(src)
