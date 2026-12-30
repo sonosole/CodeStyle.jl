@@ -531,73 +531,149 @@ registermd!(Rule(MDGAPCOD,
                  rnmdcodegap))
 
 
-#= 逗号后面不换行：断在逗号上是纯排版噪音，读起来像半句话 =#
+#= 一段一行：空行隔开的一段正文就该是一行；列表项、表格、引用、代码、标题各自成块不算 =#
+const MDPARALN = Symbol("md-paragraph-line")
 const MDCOMBRK = Symbol("md-comma-break")
 
 const COMCJK = '，'
 const COMASCII = ','
 
 
-#= 下一行是不是开了一个新块：列表项、标题、引用、表格、围栏、缩进代码 =#
+#= 一行的角色：:skip 自成一块不与上下相并，:bullet 是列表项，:text 是正文 =#
 """
-    blockstart(w::AbstractString)
+    linekind(src::Src, i::Int, fnce::BitVector)
 
-Test whether a line opens a new block, so that joining the line above into it would break the layout
+Classify a line as `:skip` (own block), `:bullet` (list item) or `:text` (prose that may be joined)
 """
-function blockstart(w::AbstractString)
-    s = lstrip(w)
-    isempty(s) && return true
-    length(w) - length(s) ≥ 4 && return true          #= 缩进代码块 =#
-    startswith(s, "```") && return true
-    startswith(s, "|") && return true
-    startswith(s, ">") && return true
-    startswith(s, ":::") && return true
-    startswith(s, "#") && return true
-    occursin(r"^[-*+]\s", s) && return true
-    occursin(r"^\d+[.)]\s", s) && return true
-    return startswith(s, "---") || startswith(s, "***") || startswith(s, "___")
+function linekind(src::Src, i::Int, fnce::BitVector)
+    fnce[i] && return :skip
+    raw = rline(src, i)
+    s   = lstrip(raw)
+    isempty(s) && return :skip
+    length(raw) - length(s) ≥ 4 && return :skip        #= 缩进代码 =#
+    startswith(s, "```") && return :skip
+    startswith(s, "|") && return :skip                 #= 表格 =#
+    startswith(s, ">") && return :skip                 #= 引用 =#
+    startswith(s, ":::") && return :skip
+    startswith(s, "<") && return :skip                 #= 内嵌 HTML =#
+    isheading(ovec(src, i)) && return :skip
+    occursin(r"^[-=*_]{3,}$", s) && return :skip       #= 分隔线、setext 下划线 =#
+    occursin(r"^\[[^\]]*\]:", s) && return :skip       #= 链接与脚注的定义 =#
+    occursin(r"^[-*+]\s", s) && return :bullet
+    occursin(r"^\d+[.)]\s", s) && return :bullet
+    return :text
+end
+
+
+#= 宽字符：汉字与全角标点。任一侧是宽字符，并起来就紧贴 =#
+"""
+    iswide(c::Char)
+
+Test whether `c` is a CJK ideograph or a full-width punctuation mark
+"""
+function iswide(c::Char)
+    iscjk(c) && return true
+    return '\u3000' ≤ c ≤ '\u303F' || '\uFF01' ≤ c ≤ '\uFF65' || c ∈ ('…', '—', '·')
+end
+
+
+"""
+    joinfix(a::Char, b::Char)
+
+Return the glue used when `a` (end of a line) and `b` (start of the next) are put on one line
+
+汉字与全角标点这一侧不空格（`：` 后直接接上 `\`code\`` 才是中文的排法），两侧都是西文才补一格。
+"""
+joinfix(a::Char, b::Char) = iswide(a) || iswide(b) ? "" : " "
+
+
+#= 行尾两个空格或一个反斜杠是有意的硬换行，不能并 =#
+"""
+    hardbreak(raw::AbstractString)
+
+Test whether a line ends with a markdown hard break
+"""
+hardbreak(raw::AbstractString) = endswith(raw, "  ") || endswith(raw, "\\")
+
+
+"""
+    joinspan(src::Src, i::Int)
+
+Return the character range covering the break after line `i` plus the next line's indent
+"""
+function joinspan(src::Src, i::Int)
+    ind = length(rline(src, i + 1)) - length(lstrip(rline(src, i + 1)))
+    return (src.lines[i].stop + 1):(src.lines[i + 1].start + ind - 1)
+end
+
+
+"""
+    rnmdparagraphline(src::Src)
+
+Report a paragraph spread over several lines and join each break back
+
+一段正文占一行：空行隔开的一段里，相邻两行只要都是正文，就把换行并掉。列表项单独成行
+（它自己要一行一条），所以碰到列表就断开；表格、引用、标题、围栏、缩进代码、内嵌 HTML、
+链接定义各有各的块，整行不碰；行尾两个空格或反斜杠是有意的硬换行，也不碰。
+两侧只要有一侧是汉字或全角标点就紧贴，纯西文之间补一格。
+"""
+function rnmdparagraphline(src::Src)
+    out  = Violation[]
+    fnce = fences(src)
+    n    = length(src.lines)
+    kind = [linekind(src, i, fnce) for i ∈ 1:n]
+    for i ∈ 1:(n - 1)
+        (kind[i] == :text && kind[i + 1] == :text) || continue
+        raw = rline(src, i)
+        hardbreak(raw) && continue
+        #= 两侧贴着的字符决定并起来要不要空格 =#
+        a  = last(rstrip(raw))
+        b  = first(lstrip(rline(src, i + 1)))
+        ci = src.lines[i].start + length(rstrip(raw)) - 1
+        push!(out, viol(src, MDPARALN, ci, "一段正文占一行，别在中间断行",
+                        fix = joinfix(a, b), span = joinspan(src, i)))
+    end
+    return out
 end
 
 
 """
     rnmdcommabreak(src::Src)
 
-Report a line broken right after a comma in prose or a heading, and join it back
+Report a list item broken right after a comma, and join the continuation back
 
-只处理正文与标题：围栏代码块里、行内代码里的逗号不管；下一行开着新块（列表、标题、引用、表格、
-围栏、缩进代码）时不断言——把两行并起来会把布局并坏。中文逗号后不留空格，半角逗号后补一格。
+正文那种断行归 `md-paragraph-line` 管，这里只补列表项：条目以 `，` 或 `,` 收尾时，
+下一行是它的续行，并回条目一行。中文逗号后不留空格，半角逗号后补一格。
 """
 function rnmdcommabreak(src::Src)
     out  = Violation[]
     fnce = fences(src)
     n    = length(src.lines)
+    kind = [linekind(src, i, fnce) for i ∈ 1:n]
     for i ∈ 1:(n - 1)
-        fnce[i] && continue
-        v = ovec(src, i)
-        k = length(v)
-        while k ≥ 1 && v[k] == ' '
-            k -= 1
-        end
+        #= 正文段落的断行由 md-paragraph-line 报，别报两遍 =#
+        (kind[i] == :bullet && kind[i + 1] == :text) || continue
+        raw = rline(src, i)
+        hardbreak(raw) && continue
+        s = rstrip(raw)
+        k = lastindex(s)
         k ≥ 1 || continue
-        v[k] ∈ (COMCJK, COMASCII) || continue
-        incode(codespans(v), k) && continue
-        #= 标题是单行块：这一行已经收尾，下面那行是另一段，不能并进来 =#
-        isheading(v) && continue
-        startswith(lstrip(rline(src, i)), "|") && continue
-        fnce[i + 1] && continue
-        w = rline(src, i + 1)
-        blockstart(w) && continue
-        ind = length(w) - length(lstrip(w))
-        ci  = src.lines[i].start + k - 1
-        #= 删掉这一处换行与下一行的行首缩进；没有缩进时 b 正好落在换行符上 =#
+        s[k] ∈ (COMCJK, COMASCII) || continue
+        incode(codespans(collect(rline(src, i))), length(s)) && continue
+        ci = src.lines[i].start + length(s) - 1
         push!(out, viol(src, MDCOMBRK, ci, "逗号后面不换行",
-                        fix = v[k] == COMCJK ? "" : " ",
-                        span = (src.lines[i].stop + 1):(src.lines[i + 1].start + ind - 1)))
+                        fix = s[k] == COMCJK ? "" : " ", span = joinspan(src, i)))
     end
     return out
 end
 
 
+registermd!(Rule(MDPARALN,
+                 "一段正文占一行",
+                 "docs/md-style.md § 其他内容书写规范",
+                 :error,
+                 true,
+                 rnmdparagraphline))
 registermd!(Rule(MDCOMBRK,
                  "逗号后不换行",
                  "docs/md-style.md § 其他内容书写规范",

@@ -48,7 +48,7 @@
 | `autofix-guard` | 自动修正自检 | error | 否 | docs/rules.md § 怎么保证不改坏别人的代码 |
 | `syntax-error` | 解析不了的文件 | error | 否 | docs/rules.md § 解析不了的文件整份不改 |
 
-## markdown 规则（10 条）
+## markdown 规则（11 条）
 
 | 规则 id | 中文名 | 严重级 | 可自动修 | 出处 |
 | --- | --- | --- | --- | --- |
@@ -62,6 +62,9 @@
 | `md-space-number` | 汉字数字间空格 | error | 是 | docs/md-style.md § 其他内容书写规范 |
 | `md-space-code` | 行内代码两侧空格 | error | 是 | docs/md-style.md § 其他内容书写规范 |
 | `md-comma-break` | 逗号后不换行 | error | 是 | docs/md-style.md § 其他内容书写规范 |
+| `md-paragraph-line` | 一段正文占一行 | error | 是 | docs/md-style.md § 其他内容书写规范 |
+
+`md-paragraph-line` 管整段正文里手工折出来的续行，并的时候两侧有一侧是汉字或全角标点就紧贴、纯西文之间补一格；`md-comma-break` 只退守「列表项以逗号收尾 + 缩进续行」这一种，避免同一处报两遍。表格、围栏、引用块、标题、缩进代码、链接与脚注定义、行尾两个空格的硬换行都整行不碰。
 
 公式四条只看正文：反引号包起来的片段是故意展示的反例，不算违规；围栏代码块整块跳过。
 

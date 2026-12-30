@@ -90,8 +90,7 @@ julia --project=. -m CodeStyle src --warn
 
 ## 规则清单
 
-35 条代码规则 + 10 条 markdown 规则，逐条对应到规范小节，见
-[docs/rules.md](docs/rules.md)。自查清单：
+35 条代码规则 + 11 条 markdown 规则，逐条对应到规范小节，见 [docs/rules.md](docs/rules.md)。自查清单：
 
 ```julia
 rules()     # 代码规则

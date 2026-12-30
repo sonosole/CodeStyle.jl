@@ -263,14 +263,14 @@ end
     #= 反引号里是故意展示的反例，不算违规 =#
     p1 = joinpath(dir, "a.md")
     write(p1, "禁止写 `\\\\to`，也不要写 `\\\\lambda`\n正文里 \\\\to 才算违规\n")
-    v1 = checkdoc(p1; quiet = true)
+    v1 = [v for v ∈ checkdoc(p1; quiet = true) if v.rule === Symbol("md-double-backslash")]
     @test length(v1) == 1
     @test v1[1].line == 2
 
     #= 正文里单提一个 $ 字符、下一行也没公式，不当跨行 =#
     p2 = joinpath(dir, "b.md")
     write(p2, "公式 \$ 不带空格这条只看成对出现\n下一行没有公式\n")
-    @test isempty(checkdoc(p2; quiet = true))
+    @test isempty([v for v ∈ checkdoc(p2; quiet = true) if v.rule === Symbol("md-dollar-space")])
 
     #= 真跨行还是要报 =#
     p3 = joinpath(dir, "c.md")
@@ -311,7 +311,7 @@ end
 
     checkdoc(p; correct = true, quiet = true)
     @test isempty(checkdoc(p; quiet = true))
-    @test read(p, String) == "共 3 个元素，第 2 行是 `sometext` 结尾。\n用 `f(x)` 调用，共 2 次。\n"
+    @test read(p, String) == "共 3 个元素，第 2 行是 `sometext` 结尾。用 `f(x)` 调用，共 2 次。\n"
 
     #= 反引号里是代码，里面的数字不要求空格 =#
     p2 = joinpath(dir, "f.md")
@@ -320,41 +320,67 @@ end
 end
 
 
-@testset "markdown 逗号后不换行" begin
+@testset "markdown 一段一行" begin
     dir = mktempdir()
-    cb  = Symbol("md-comma-break")
+    pl  = Symbol("md-paragraph-line")
 
-    #= 中文逗号断行：并成一行，不加空格 =#
+    #= 空行隔开的一段就是一行：中文并起来紧贴，不加空格 =#
     p = joinpath(dir, "a.md")
-    write(p, "第一句，\n第二句，\n第三句。\n")
-    @test count(v -> v.rule === cb, checkdoc(p; quiet = true)) == 2
+    write(p, "第一句，\n第二句：\n第三句。\n")
+    @test count(v -> v.rule === pl, checkdoc(p; quiet = true)) == 2
     checkdoc(p; correct = true, quiet = true)
-    @test read(p, String) == "第一句，第二句，第三句。\n"
+    @test read(p, String) == "第一句，第二句：第三句。\n"
     @test isempty(checkdoc(p; quiet = true))
 
-    #= 半角逗号断行：并成一行且补一格 =#
+    #= 纯西文之间补一格，两侧有一侧是汉字/全角标点就紧贴 =#
     p2 = joinpath(dir, "b.md")
     write(p2, "foo,\nbar baz.\n")
     checkdoc(p2; correct = true, quiet = true)
     @test read(p2, String) == "foo, bar baz.\n"
-
-    #= 该不管的地方一个都不动：围栏、行内代码、下一行开新块、缩进代码、标题收尾 =#
-    keep = ["```", "a,", "b", "```", "",
-            "这里是 `a,` 与 `b`。", "",
-            "说明如下，", "- 第一条", "",
-            "接着写，", "    code", "",
-            "## 一，", "", "正文。"]
-    p3 = joinpath(dir, "c.md")
-    write(p3, join(keep, "\n") * "\n")
-    @test isempty([v for v ∈ checkdoc(p3; quiet = true) if v.rule === cb])
+    p3 = joinpath(dir, "b2.md")
+    write(p3, "比字节：\n`correct = true` 之后才算过。\n")
     checkdoc(p3; correct = true, quiet = true)
-    @test read(p3, String) == join(keep, "\n") * "\n"
+    @test read(p3, String) == "比字节：`correct = true` 之后才算过。\n"
+
+    #= 列表项各占一行，但列表前后的正文照并；表格、围栏、引用、标题、缩进代码、
+       链接定义、硬换行都整行不碰 =#
+    keep = ["`audit-real.jl` 对那 M 个文件也会真跑一遍：", "`correct = true` 之后字节没变才算过。",
+            "+ 1. 第一条可以单独成行, 因为它是子片段", "+ 2. 第二条也可以单独成行", "",
+            "| a | b |", "| --- | --- |", "",
+            "```", "a,", "b", "```", "",
+            "> 引用一，", "> 引用二。", "",
+            "## 标题", "",
+            "缩进代码：", "    code line", "",
+            "见 [文档][ref]，", "[ref]: https://example.com", "",
+            "硬换行  ", "下一行。"]
+    p4 = joinpath(dir, "c.md")
+    write(p4, join(keep, "\n") * "\n")
+    checkdoc(p4; correct = true, quiet = true)
+    want = ["`audit-real.jl` 对那 M 个文件也会真跑一遍：`correct = true` 之后字节没变才算过。",
+            "+ 1. 第一条可以单独成行, 因为它是子片段", "+ 2. 第二条也可以单独成行", "",
+            "| a | b |", "| --- | --- |", "",
+            "```", "a,", "b", "```", "",
+            "> 引用一，", "> 引用二。", "",
+            "## 标题", "",
+            "缩进代码：", "    code line", "",
+            "见 [文档][ref]，", "[ref]: https://example.com", "",
+            "硬换行  ", "下一行。"]
+    @test read(p4, String) == join(want, "\n") * "\n"
+
+    #= 列表项自己以逗号收尾时，续行并回条目（归 md-comma-break 管） =#
+    p5 = joinpath(dir, "d.md")
+    write(p5, "- 第一条，\n  续行一。\n- 第二条，\n  续行二。\n")
+    vs = checkdoc(p5; quiet = true)
+    @test count(v -> v.rule === Symbol("md-comma-break"), vs) == 2
+    @test isempty([v for v ∈ vs if v.rule === pl])
+    checkdoc(p5; correct = true, quiet = true)
+    @test read(p5, String) == "- 第一条，续行一。\n- 第二条，续行二。\n"
 
     #= CRLF 文件并完还是 CRLF =#
-    p4 = joinpath(dir, "d.md")
-    write(p4, "第一句，\r\n第二句。\r\n")
-    checkdoc(p4; correct = true, quiet = true)
-    @test read(p4, String) == "第一句，第二句。\r\n"
+    p6 = joinpath(dir, "e.md")
+    write(p6, "第一句，\r\n第二句。\r\n")
+    checkdoc(p6; correct = true, quiet = true)
+    @test read(p6, String) == "第一句，第二句。\r\n"
 end
 
 
