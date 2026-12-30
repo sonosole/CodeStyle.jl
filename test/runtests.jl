@@ -408,7 +408,7 @@ end
     @test read(p3, String) == "- 这里用 `f(x)` 算一遍。\n"
     @test isempty(checkdoc(p3; quiet = true))
 
-    #= 条目里有图片、`$$` 公式、围栏的整条不动；嵌套列表各占一行；硬换行不并 =#
+    #= 条目里有图片、`$$` 公式、围栏的整条不动；嵌套列表的正文也并；硬换行不并 =#
     keep = ["- 看图", "  ![图](a.png)", "  说明文字。", "",
             "- 公式", "  \$\$", "  E = mc^2", "  \$\$", "",
             "- 示例", "  ```julia", "  x = 1", "  ```", "",
@@ -420,9 +420,30 @@ end
     want = ["- 看图", "  ![图](a.png)", "  说明文字。", "",
             "- 公式", "  \$\$", "  E = mc^2", "  \$\$", "",
             "- 示例", "", "  ```julia", "  x = 1", "  ```", "",
-            "- 外层接着写。", "  - 内层", "    内层续行。", "",
+            "- 外层接着写。", "  - 内层内层续行。", "",
             "- 硬换行  ", "  下一行。"]
     @test read(p4, String) == join(want, "\n") * "\n"
+
+    #= 不缩进的懒惰续行也并回条目（CommonMark 里那本来就是条目正文的一部分）；
+       空行开的新段落不算，标题/表格把列表断开 =#
+    p5 = joinpath(dir, "e.md")
+    write(p5, "8. 只把那个函数取出来单独跑规则。\n切片的坑在于「片可能是半截的」。\n")
+    checkdoc(p5; correct = true, quiet = true)
+    @test read(p5, String) == "8. 只把那个函数取出来单独跑规则。切片的坑在于「片可能是半截的」。\n"
+
+    p6 = joinpath(dir, "f.md")
+    write(p6, "- 条目\n\n新段落第一行\n新段落第二行\n\n- 条目\n## 标题\n正文\n")
+    checkdoc(p6; correct = true, quiet = true)
+    @test read(p6, String) == "- 条目\n\n新段落第一行新段落第二行\n\n- 条目\n\n## 标题\n\n正文\n"
+
+    #= 法律文本要逐字保留，LICENSE / COPYING / NOTICE 整份放过 =#
+    for name ∈ ("LICENSE.md", "LICENSE-MIT.md", "COPYING", "NOTICE.md")
+        p7 = joinpath(dir, name)
+        write(p7, "1. Text wraps here\nand goes on for a while.\n")
+        @test isempty(checkdoc(p7; quiet = true))
+        checkdoc(p7; correct = true, quiet = true)
+        @test read(p7, String) == "1. Text wraps here\nand goes on for a while.\n"
+    end
 end
 
 

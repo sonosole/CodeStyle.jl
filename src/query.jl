@@ -314,6 +314,9 @@ end
              quiet = false, sev = :all)
 
 Check one markdown file against the formula rules, the text left unmasked
+
+`LICENSE`、`COPYING`、`NOTICE` 开头的文件整份放过：法律文本要逐字保留，任何重排都等于
+改了原文。
 """
 function checkdoc(file::AbstractString;
                   correct::Bool = false,
@@ -323,6 +326,7 @@ function checkdoc(file::AbstractString;
                   sev::Symbol = :all)
     path = String(file)
     isfile(path) || throw(ArgumentError("找不到文件：$path"))
+    legalname(path) && return Violation[]
     text = read(path, String)
     text2, out, nfix = scanfile(path, text, pick(MDRULES, only, skip), nothing, correct;
                                 mask = false)

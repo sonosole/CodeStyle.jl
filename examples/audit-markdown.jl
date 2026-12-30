@@ -123,7 +123,10 @@ function main(args::Vector{String})
     moved = 0
     for f ∈ files
         text = read(f, String)
-        dst  = joinpath(work, basename(dirname(dirname(f))) * "_" * basename(f))
+        #= 副本要保留原来的文件名：规则按 basename 判「法律文本不动」 =#
+        dir = joinpath(work, basename(dirname(dirname(f))))
+        mkpath(dir)
+        dst = joinpath(dir, basename(f))
         write(dst, text)
         checkdoc(dst; correct = true, quiet = true)
         got = read(dst, String)

@@ -541,13 +541,14 @@ const MDLISTLN = Symbol("md-list-line")
     linekind(src::Src, i::Int, fnce::BitVector)
 
 Classify a line as `:skip` (own block), `:bullet` (list item) or `:text` (prose that may be joined)
+
+缩进代码不在这里判：它要相对列表项的正文缩进算，交给 `linekinds`。
 """
 function linekind(src::Src, i::Int, fnce::BitVector)
     fnce[i] && return :skip
     raw = rline(src, i)
     s   = lstrip(raw)
     isempty(s) && return :skip
-    length(raw) - length(s) ≥ 4 && return :skip        #= 缩进代码 =#
     startswith(s, "```") && return :skip
     startswith(s, "|") && return :skip                 #= 表格 =#
     startswith(s, ">") && return :skip                 #= 引用 =#
@@ -570,24 +571,61 @@ Return the width of a line's leading blank in characters
 indentof(raw::AbstractString) = length(raw) - length(lstrip(raw))
 
 
+"""
+    bulletlen(s::AbstractString)
+
+Return the width of a list marker plus the blank after it, so `- x` gives 2 and `1. x` gives 3
+"""
+function bulletlen(s::AbstractString)
+    m = match(r"^([-*+]|\d+[.)])\s+", s)
+    return m === nothing ? 2 : length(m.match)
+end
+
+
 #= 列表项的续行单独标一类，免得段落规则和列表规则抢同一处 =#
 """
     linekinds(src::Src)
 
-Classify every line, marking the indented follow-ups of a list item as `:cont`
+Classify every line, marking every line that belongs to a list item body as `:cont`
+
+栈里存「还开着的每一层列表项的正文缩进」：比它深的是续行，比它深 4 格以上的是条目里的
+缩进代码，比它浅但上一行不是空行的算懒惰续行（CommonMark 里那仍是条目正文的一部分，
+并回去渲染一模一样）。
 """
 function linekinds(src::Src)
-    fnce = fences(src)
-    n    = length(src.lines)
-    kind = Vector{Symbol}(undef, n)
-    prev = :skip
+    fnce  = fences(src)
+    n     = length(src.lines)
+    kind  = Vector{Symbol}(undef, n)
+    stack = Int[]
     for i ∈ 1:n
-        k = linekind(src, i, fnce)
-        if k == :text && (prev == :bullet || prev == :cont) && indentof(rline(src, i)) ≥ 2
-            k = :cont
+        raw = rline(src, i)
+        ind = indentof(raw)
+        if isempty(strip(raw))
+            empty!(stack)
+            kind[i] = :skip
+            continue
         end
-        kind[i] = k
-        prev = k
+        if !fnce[i] && ind ≥ (isempty(stack) ? 4 : stack[end] + 4)
+            kind[i] = :skip                            #= 缩进代码 =#
+            continue
+        end
+        k = linekind(src, i, fnce)
+        if k == :skip
+            while !isempty(stack) && ind < stack[end]
+                pop!(stack)
+            end
+            kind[i] = :skip
+        elseif k == :bullet
+            while !isempty(stack) && stack[end] > ind
+                pop!(stack)
+            end
+            push!(stack, ind + bulletlen(lstrip(raw)))
+            kind[i] = :bullet
+        elseif isempty(stack)
+            kind[i] = :text
+        else
+            kind[i] = :cont
+        end
     end
     return kind
 end
@@ -650,6 +688,17 @@ function joinspan(src::Src, i::Int)
 end
 
 
+#= 法律文本要逐字保留，重排一遍就等于改了原文 =#
+"""
+    legalname(path::AbstractString)
+
+Test whether `path` names a legal text (`LICENSE` / `COPYING` / `NOTICE`) that must stay verbatim
+"""
+function legalname(path::AbstractString)
+    return occursin(r"^(LICEN[CS]E|COPYING|NOTICE)", basename(path))
+end
+
+
 """
     rnmdparagraphline(src::Src)
 
@@ -658,7 +707,8 @@ Report a paragraph spread over several lines and join each break back
 一段正文占一行：空行隔开的一段里，相邻两行只要都是正文，就把换行并掉。列表项单独成行
 （它自己要一行一条），所以碰到列表就断开；表格、引用、标题、围栏、缩进代码、内嵌 HTML、
 链接定义各有各的块，整行不碰；行尾两个空格或反斜杠是有意的硬换行，也不碰。
-两侧只要有一侧是汉字或全角标点就紧贴，纯西文之间补一格。
+两侧只要有一侧是汉字或全角标点就紧贴，纯西文之间补一格。LICENSE / COPYING / NOTICE
+这类法律文本整份放过。
 """
 function rnmdparagraphline(src::Src)
     out  = Violation[]
@@ -715,10 +765,11 @@ end
 
 Report a list item spread over several lines and join its body back to one line
 
-列表的正文也占一行：`-`、`+`、`*`、`1.` 条目后面缩进 ≥2 的续行并回条目，空格策略同段落
-规则。碰上空行、下一层列表、表格、引用、围栏、缩进代码就断开；条目正文里有图片
-（`![…](…)`）或 `\$\$` 公式的整条不动，那些本来就要独占行，行内公式 `\$…\$` 不算。
-不缩进的「懒惰续行」不管，认不准时不并向。
+列表的正文也占一行：`-`、`+`、`*`、`1.` 条目的续行并回条目，空格策略同段落规则。缩进
+比条目正文深的是续行，不缩进但上一行不是空行的「懒惰续行」也算（CommonMark 里那本来就
+是条目正文的一部分，并回去渲染一模一样）；下一层列表各管各的，自己也并。碰上空行、
+表格、引用、围栏、缩进代码就断开；条目正文里有图片（`![…](…)`）或 `\$\$` 公式的整条
+不动，那些本来就要独占行，行内公式 `\$…\$` 不算。法律文本整份放过。
 """
 function rnmdlistline(src::Src)
     out  = Violation[]
