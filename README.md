@@ -78,11 +78,7 @@ julia --project=. -m CodeStyle src --warn
 ┕━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┙
 ```
 
-一条违规印三行：**哪条错 + 出处**、那一行源码、怎么改。文件名只出现一次，后面紧接着错因和规范出处（`（docs/… § …）`），不再把 `路径:行:列` 重复两遍。
-
-末尾那个框是本次检查的汇总，框宽跟着内容走，计数按层级上色。
-
-层级靠颜色分开：**红 error、黄 warn、蓝 info**，标记、规则名、指示行、汇总计数都上色。输出到管道或文件时自动退成纯文本（框线照样在）；想强制上色用 `CLICOLOR_FORCE=1`，想关掉用 `NO_COLOR=1`。
+一条违规印三行：**哪条错 + 出处**、那一行源码、怎么改。文件名只出现一次，后面紧接着错因和规范出处（`（docs/… § …）`），末尾那个框是本次检查的汇总，框宽跟着内容走，计数按层级上色。层级靠颜色分开：**红 error、黄 warn、蓝 info**，标记、规则名、指示行、汇总计数都上色。输出到管道或文件时自动退成纯文本（框线照样在）；想强制上色用 `CLICOLOR_FORCE=1`，想关掉用 `NO_COLOR=1`。
 
 ## 规则清单
 
@@ -126,7 +122,7 @@ julia --project=. examples/audit-corpus.jl
 
 # 2 本机真实的第三方包（默认 ~/.julia/packages 全跑，第二个参数可限文件数）
 julia --project=. examples/audit-real.jl
-julia --project=. examples/audit-real.jl "C:\Users\你\.julia\packages" 200
+julia --project=. examples/audit-real.jl "C:\Users\username\.julia\packages" 200
 
 # 3 专查 checkfunction 那条路：切片能不能解析、改完整文件语法树变不变
 julia --project=. examples/audit-slices.jl
