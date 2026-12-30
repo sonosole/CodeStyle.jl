@@ -17,6 +17,9 @@ const KEYWORDS = Set{String}(["if", "elseif", "else", "while", "for", "function"
                               "primitive", "mutable", "const", "local", "global", "using",
                               "import", "export", "include", "end", "true", "false", "break",
                               "continue"])
+#= 中缀写法的 `x isa (T)` 不是调用，删掉空格就成了 `isa(x, T)` 那个三参数意思；
+#  但它又能正常当函数用（`isa(x, T)`），所以不进 KEYWORDS，只在调用这条里让开 =#
+const INFIXWORDS = Set{String}(["isa"])
 #= `in` 不在里面：它既是关键字也是函数，`in(x, s)`、`in (key, v) = …` 都是正常写法 =#
 const KWPREFIX = Set{String}(["if", "elseif", "while", "for", "return", "let", "do", "catch",
                               "where", "and", "or", "not"])
@@ -109,6 +112,8 @@ function rnspacecall(src::Src)
             #= 宏名后面的词是宏参数，并成调用就改了宏收到的参数 =#
             aftermacro(v, s) && continue
             w ∈ KEYWORDS && continue
+            #= `x isa (Tuple{…} where …)` 是中缀用法：删掉空格意思就变了 =#
+            w ∈ INFIXWORDS && continue
             ci = src.lines[i].start + k - 1
             push!(out, viol(src, SPCALL, ci, "函数调用与索引不加空格：$w" * string(v[j]),
                             fix = "", span = ci:(ci + (j - k) - 1)))

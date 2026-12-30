@@ -83,11 +83,11 @@ end
 
 
 """
-    sliceseg(lines::Vector{String}, a::Int, b::Int)
+    sliceseg(lines::AbstractVector{<:AbstractString}, a::Int, b::Int)
 
 Join lines `a`..`b` and widen the range until the text parses on its own
 """
-function sliceseg(lines::Vector{String}, a::Int, b::Int)
+function sliceseg(lines::AbstractVector{<:AbstractString}, a::Int, b::Int)
     seg = join(lines[a:b], "\n")
     while b < length(lines) && b - a < 400 && isnothing(CodeStyle.astof(seg))
         b  += 1

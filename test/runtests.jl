@@ -7,7 +7,6 @@ const CASES = [
     #  规则 id                     样本
     ("operator-ascii",  "x = a != b\n"),
     ("space-binary",    "y = a+b\n"),
-    ("space-call",      "f (a)\n"),
     ("space-keyword",   "if(a)\n    return 1\nend\n"),
     ("typeanno-space",  "z :: Int = 1\n"),
     ("indent-tab",      "if a\n\treturn 1\nend\n"),
@@ -98,6 +97,51 @@ end
         @test !isempty(checkfile(p; only = sp, quiet = true))
         checkfile(p; only = sp, correct = true, quiet = true)
         @test isempty(checkfile(p; only = sp, quiet = true))
+    end
+end
+
+
+@testset "解析不了的文件整份不改，只报位置" begin
+    #= 缺一个 end 时整份文件都不动：改一半会让用户回去看时前后风格不一致，
+    #  只把第一处报错行报出来，语法交给他自己修 =#
+    body = "module M\nfunction f1(a)\n    return a+1\nend\n\nfunction f2(a)\n    b = a+1\n" *
+           "    return b\n\nfunction f3(a)\n    return a*2\nend\nend\n"
+    withfile(body) do p
+        vs = checkfile(p; quiet = true)
+        @test length(vs) == 1
+        @test vs[1].rule === Symbol("syntax-error")
+        @test isnothing(vs[1].fix)
+        @test 1 < vs[1].line ≤ count('\n', body)
+        @test occursin("整份文件不改", vs[1].msg)
+        checkfile(p; correct = true, quiet = true)
+        @test read(p, String) == body                 #= 一个字节都没动 =#
+        checkfunction(p, "f1"; correct = true, quiet = true)
+        @test read(p, String) == body                 #= 按函数改也整份拒绝 =#
+    end
+    #= 能解析的文件照旧改，不因为这条规则缩手 =#
+    withfile("y = a+b\n") do p
+        checkfile(p; correct = true, quiet = true)
+        @test read(p, String) == "y = a + b\n"
+    end
+end
+
+
+@testset "调用加空格：只在坏文件上出现，整份拒绝" begin
+    #= `f (a)`、`E [q]` 这种空格在 Julia 里本身就是语法错误（只有宏参数位置能过，
+       而那一带 rnspacecall 故意不碰），所以规则只能直接喂视角验证；
+       走文件入口时它撞上语法检查，报 syntax-error、一处不动 =#
+    text = "f (a)\n"
+    vs   = ruleof(Symbol("space-call")).run(CodeStyle.parsesrc("t.jl", text))
+    @test length(vs) == 1
+    @test vs[1].fix == ""
+    @test vs[1].span == 2:2
+    withfile(text) do p
+        got = checkfile(p; quiet = true)
+        @test length(got) == 1 && got[1].rule === Symbol("syntax-error")
+    end
+    #= `x isa (T)` 是中缀用法，不是「调用前多了空格」：真改了就成三参数的意思 =#
+    withfile("y = x isa (Tuple{Symbol, Int} where Int)\n") do p
+        @test isempty(checkfile(p; only = Symbol("space-call"), quiet = true))
     end
 end
 
@@ -341,10 +385,15 @@ end
         @test Meta.parseall(txt) isa Expr
     end
 
-    #= 当值用的运算符加了空格就编不过，所以既要报也得能修回来 =#
-    withfile("count( == ('a'), \"sola\")\n") do p
-        checkfile(p; only = sp, correct = true, quiet = true)
-        @test isempty(checkfile(p; only = sp, quiet = true))
+    #= `== (…)` 是当值用：补空格会把它变成比较运算，规则故意不碰。
+       这种写法本身也编不过（Julia 报 whitespace is not allowed），
+       走文件入口整份拒绝、一个字节不动 =#
+    bad = "count( == ('a'), \"sola\")\n"
+    @test isempty(ruleof(sp).run(CodeStyle.parsesrc("t.jl", bad)))
+    withfile(bad) do p
+        got = checkfile(p; correct = true, quiet = true)
+        @test length(got) == 1 && got[1].rule === Symbol("syntax-error")
+        @test read(p, String) == bad
     end
 
     #= @. 是宏名：@ 与 . 不拆，@. 后面还要空一格 =#
@@ -371,16 +420,19 @@ end
         @test Base.invokelatest(m.f, 1, 2) == 3
     end
 
-    #= 浮点字面量后接运算符：只告警不改 =#
-    fl = Symbol("float-literal")
-    withfile("s = 1.+2\nq = 2.-3\n") do p
-        vs = checkfile(p; only = fl, quiet = true)
-        @test length(vs) == 2
-        @test all(v -> isnothing(v.fix), vs)
-        checkfile(p; correct = true, quiet = true)
-        @test read(p, String) == "s = 1.+2\nq = 2.-3\n"
-        @test isempty(checkfile(p; only = sp, quiet = true))
+    #= 浮点字面量后接运算符：只告警不改。`1.+2` 本身也是语法错误，
+       所以走文件入口整份拒绝、一个字节不动；规则层面按视角直接验证 =#
+    fl  = Symbol("float-literal")
+    bad = "s = 1.+2\nq = 2.-3\n"
+    vs  = ruleof(fl).run(CodeStyle.parsesrc("t.jl", bad))
+    @test length(vs) == 2
+    @test all(v -> isnothing(v.fix), vs)
+    withfile(bad) do p
+        got = checkfile(p; correct = true, quiet = true)
+        @test length(got) == 1 && got[1].rule === Symbol("syntax-error")
+        @test read(p, String) == bad
     end
+    @test isempty(ruleof(sp).run(CodeStyle.parsesrc("t.jl", bad)))
 
     #= 1.5.+x 的点是广播点，能自动补成 1.5 .+ x =#
     withfile("r = 1.5.+x\n") do p
@@ -712,8 +764,9 @@ end
         checkfile(p; only = sp, correct = true, quiet = true)
         @test read(p, String) == keep
     end
-    #= ⊻= ∘= 这种「符号 + 等号」是一体的，拆开就编不过 =#
-    body = "function g(a::Int, b::Int)\n    a ⊻= b\n    a ∘= b\n    return a\nend\n"
+    #= ⊻= ÷= 这种「符号 + 等号」是一体的，拆开就编不过（∘= 这类 Julia 自己都不收，
+       本就不该出现在能解析的文件里） =#
+    body = "function g(a::Int, b::Int)\n    a ⊻= b\n    a ÷= b\n    return a\nend\n"
     withfile(body) do p
         @test isempty(checkfile(p; only = sp, quiet = true))
         checkfile(p; only = sp, correct = true, quiet = true)

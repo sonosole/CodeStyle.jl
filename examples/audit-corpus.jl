@@ -105,6 +105,12 @@ q = [1 2; 3 4]'
 cs = string('x', 'y')
 """
 
+# ── 中缀写法：`isa (T)` 不是「调用前多空格」 ───────────────────────────
+@case "infix-words" raw"""y = x isa (Tuple{Symbol, Int} where Int)
+z = a in (1:3)
+w = x isa(Int)
+"""
+
 # ── 展开与有理数 ───────────────────────────────────────────────────────
 @case "splat" raw"""f(xs...)
 g(; kw...)

@@ -45,6 +45,10 @@ Run the rules over one text and return the rewritten text, the findings and the 
 改之前先把语法树存一份：一条规则改完，若语法树变了就**撤回这次改动**、
 报一条 `autofix-guard`，文件保持原样。所以这个库拿去改别人的仓库时，
 最坏情况是「没改」而不是「改坏」。
+
+源文件自己就解析不了（缺 `end`、半截文件、比本解释器新的语法）时**整份不动**：
+只报一条 `syntax-error` 指到第一处报错行，交给用户自己修。
+改一半会让用户回去看时前后风格不一致，比不改更让人困惑。
 """
 function scanfile(file::String,
                   text::String,
@@ -54,6 +58,11 @@ function scanfile(file::String,
                   mask::Bool = true)
     out  = Violation[]
     nfix = 0
+    #= 解析不了的文件整份不动，只报位置（fail-closed） =#
+    if mask
+        bad = synviol(file, text)
+        isempty(bad) || return text, bad, 0
+    end
     for pass ∈ 1:MAXROUND
         out = Violation[]
         was = text
@@ -183,12 +192,19 @@ function checkfunction(file::AbstractString,
                        sev::Symbol = :all)
     path = String(file)
     isfile(path) || throw(ArgumentError("找不到文件：$path"))
+    text = read(path, String)
+    #= 整份文件解析不干净时切片也不可信：缺 `end` 会把后一个函数吞进前一个，
+    #  切出来的「函数」根本不对号。与 checkfile 一致：整份不动，只报那一处 =#
+    bad = synviol(path, text)
+    if !isempty(bad)
+        report(bad, 0; file = path, quiet, sev)
+        return bad
+    end
     src  = readsrc(path)
     defs = filter(d -> d.name == String(name), finddefs(src))
     isempty(defs) && throw(ArgumentError("在 $path 里找不到函数 $name"))
     #= 切片单独改：改动会挪行号，若一直拿原来的行号区间去过滤，
     #  后面几轮就改到函数外面去了，所以按「这一段的文本」改完再拼回去 =#
-    text = read(path, String)
     ls   = split(text, '\n')
     rls  = selectrules(only, skip)
     out  = Violation[]

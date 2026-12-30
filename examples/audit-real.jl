@@ -22,13 +22,15 @@
     ── 各规则在第三方语料上的命中数      ← 谁想在别人代码上动刀、动多少刀
       line-width            806
       ...
-    语法树不变的 470 个，变了的 0 个，读不进来跳过 0 个
+    语法树不变的 470 个，变了的 0 个，解析不了整份拒绝的 3 个
     改完之后仍报（可修）的条数：
 
-硬指标只有两条，任意一条不达标就打印明细、留下改坏的副本、以退出码 1 结束：
+硬指标只有两条，任意一条不达标就打印明细、留下出事的副本、以退出码 1 结束：
 
 - **变了的 0 个**——改完的语法树必须和改之前一模一样。这条是底线，涨了就是真出事了。
-- **读不进来跳过 0 个**——语料本身得是合法文件，否则「没改坏」不算数。
+- **解析不了却被动过的 0 个**——源文件自己解析不干净（缺 `end`、比本解释器新的语法）时，
+  库按 fail-closed 整份不改、只报第一处报错行；这里会把这类文件真跑一遍再比字节，
+  有一处被动过就是事故。
 
 第三栏「改完仍报」是**告警栏，不判失败**：这些条目都带着自动修正，但改上去会让语法树变
 （比如 `-3 .. -1` 这种宏参数里的贴边一元符号、块串里带 tab 的行），护栏当场撤回、
@@ -109,24 +111,29 @@ end
 """
     runphase(files::Vector{String}, root::String, work::String)
 
-Copy, fix and re-check every file; return what broke and what did not converge
+Copy, fix and re-check every file; return what broke, what was refused and what did not converge
 """
 function runphase(files::Vector{String}, root::String, work::String)
     bad      = String[]
     leftover = Dict{Symbol, Int}()
     nok      = 0
-    nskip    = 0
+    nref     = 0
+    touched  = String[]
     for (i, f) ∈ enumerate(files)
         text = read(f, String)
-        ex1  = CodeStyle.astof(text)
-        if isnothing(ex1)
-            nskip += 1
-            continue
-        end
-        rel = relpath(f, root)
-        dst = joinpath(work, rel)
+        rel  = relpath(f, root)
+        dst  = joinpath(work, rel)
         mkpath(dirname(dst))
         write(dst, text)
+        ex1 = CodeStyle.astof(text)
+        if isnothing(ex1)
+            #= 解析不了的文件按 fail-closed 该整份不动：这里不只跳过，
+            #  而是真跑一遍再查字节，被改过就是事故 =#
+            nref += 1
+            checkfile(dst; correct = true, skip = SKIPR, quiet = true)
+            read(dst, String) == text || push!(touched, rel)
+            continue
+        end
         checkfile(dst; correct = true, skip = SKIPR, quiet = true)
         got = read(dst, String)
         if CodeStyle.sameast(ex1, CodeStyle.astof(got))
@@ -140,7 +147,7 @@ function runphase(files::Vector{String}, root::String, work::String)
         end
         i % 100 == 0 && println("  ... 已跑 $i / $(length(files))")
     end
-    return (ok = nok, bad = bad, skip = nskip, left = leftover)
+    return (ok = nok, bad = bad, ref = nref, touched = touched, left = leftover)
 end
 
 
@@ -174,20 +181,23 @@ function main(args::Vector{String})
     work = mktempdir()
     got  = runphase(files, root, work)
     println("\n语法树不变的 $(got.ok) 个，变了的 $(length(got.bad)) 个，" *
-            "读不进来跳过 $(got.skip) 个")
+            "解析不了整份拒绝的 $(got.ref) 个")
     for b ∈ got.bad
-        println("  ✗ ", b)
+        println("  ✗ 语法树变了 ", b)
+    end
+    for b ∈ got.touched
+        println("  ✗ 解析不了却被动过 ", b)
     end
     println("\n改完之后仍报（可修）的条数（告警栏：护栏拒改，文件本身是安全的）：")
     for (k, n) ∈ sort!(collect(got.left); by = last, rev = true)
         println("  ", rpad(String(k), 22), n)
     end
-    if isempty(got.bad)
+    if isempty(got.bad) && isempty(got.touched)
         rm(work; recursive = true, force = true)
     else
-        println("\n改坏的副本留在 $(work)，看完记得删")
+        println("\n出事的副本留在 $(work)，看完记得删")
     end
-    return isempty(got.bad) && got.skip == 0 ? 0 : 1
+    return isempty(got.bad) && isempty(got.touched) ? 0 : 1
 end
 
 

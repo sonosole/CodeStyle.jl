@@ -2,14 +2,13 @@
 
 一个独立的 Julia 代码规范检查 / 自动修正库。规范来自本仓库 `docs/code-style.md` 与
 `docs/md-style.md`：**报错时一定连出处一起打印**，`correct = true` 时按规范直接改。
-
 它不认识任何具体项目——只认上面两份文档里写下的规则，可以直接拿到任何 Julia 仓库上用。
 
-## 装
+## 安装
 
 ```julia
 using Pkg
-Pkg.develop(path = "D:/repos/CodeStyle.jl")
+Pkg.develop(path = "https://github.com/sonosole/CodeStyle.jl")
 ```
 
 依赖只有标准库 `Unicode`（算东亚宽字符的显示宽度），Julia ≥ 1.9。
@@ -40,13 +39,13 @@ checkfunction("src/kernel.jl", "solvesystem"; correct = true)
 
 其余关键字参数：
 
-| 参数 | 作用 |
-| --- | --- |
-| `correct::Bool = false` | `true` 就按规则改文件，改完再复扫到这条规则不再报 |
-| `only` | 只跑一条（`only = :space-binary`）或一组（`only = [:space-binary, :space-call]`） |
-| `skip` | 跳过若干条规则 |
-| `quiet::Bool = false` | 不打印报告，只返回违规列表 |
-| `sev = :all` | 只印某一层：`:error` / `:warn` / `:info`，缺省 `:all` 全印 |
+| 参数                    | 作用                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| `correct::Bool = false` | `true` 就按规则改文件，改完再复扫到这条规则不再报                                 |
+| `only`                  | 只跑一条（`only = :space-binary`）或一组（`only = [:space-binary, :space-call]`） |
+| `skip`                  | 跳过若干条规则                                                                    |
+| `quiet::Bool = false`   | 不打印报告，只返回违规列表                                                        |
+| `sev = :all`            | 只打印某一层：`:error` / `:warn` / `:info`，缺省 `:all` 全印                       |
 
 返回值是 `Vector{Violation}`，`correct = true` 时返回的是**改完之后仍然剩下的**违规，
 所以「改干净了」的表现就是返回空数组。
@@ -94,7 +93,7 @@ julia --project=. -m CodeStyle src --warn
 
 ## 规则清单
 
-34 条代码规则 + 9 条 markdown 规则，逐条对应到规范小节，见
+35 条代码规则 + 9 条 markdown 规则，逐条对应到规范小节，见
 [docs/rules.md](docs/rules.md)。自查清单：
 
 ```julia
@@ -150,6 +149,10 @@ ruleof(:space-binary)   # 单条的元信息（标题、出处、严重级、能
   结果 `470/470 语法树不变`、护栏零误报。有意改变语义表示的六条规则（`operator-ascii`、
   `nothing-compare`、`kwarg-shorthand`、三条 `docstring-*`）列在 `SEMANTIC` 白名单里，
   不进这个比较；其余纯空白规则必须做到一字节不差。
+- **解析不了的文件整份不改**：源文件自己就解析不干净（少了 `end`、半截文件、比本机解释器新的
+  语法）时，`correct = true` 也一个字节都不动，只报一条 `syntax-error` 指到第一处报错行——
+  改一半会让人回去看时前后风格不一致，而且缺 `end` 时函数边界已经认错（后一个函数会被吞进
+  前一个），没有语法树可比，护栏等于失效。`gofmt`、`rustfmt` 也是整文件拒改。
 - **幂等**：同一份文件连改两遍，第二遍一个字节都不动。
 - **入口分流**：`checkfile` 收到 `.md` 会自动转 `checkdoc`——代码规则套到 markdown 上
   会把 URL 里的 `-`、`/`、`=` 全拆开。`checkfunction` 是把那个函数的几行切出来单独改、
@@ -171,7 +174,7 @@ ruleof(:space-binary)   # 单条的元信息（标题、出处、严重级、能
 不动你的文件、不联网。
 
 ```powershell
-# 1 44 条刁钻语料：1//2、矩阵分列、--> 、MIME"…"()、十六进制浮点、宏后负号、==ₜ……
+# 1 46 条刁钻语料：1//2、矩阵分列、--> 、MIME"…"()、十六进制浮点、宏后负号、==ₜ……
 julia --project=. examples/audit-corpus.jl
 
 # 2 本机真实的第三方包（默认 ~/.julia/packages 全跑，第二个参数可限文件数）
@@ -184,11 +187,14 @@ julia --project=. examples/audit-slices.jl
 
 怎么读输出、什么叫失败，每个脚本开头的注释块里都写全了；这里只记硬指标：
 
-| 脚本 | 正常输出 | 硬指标 |
-| --- | --- | --- |
-| `audit-corpus.jl` | `语料 44 条，问题 0 条` | 问题 0 |
-| `audit-real.jl` | `语法树不变的 N 个，变了的 0 个，读不进来跳过 0 个` | 变了的 0、跳过 0 |
-| `audit-slices.jl` | `checkfunction 改动了 N 个文件，整文件语法树变了的 0 个` | 变了的 0 |
+| 脚本              | 正常输出                                                          | 硬指标                   |
+| ----------------- | ----------------------------------------------------------------- | ------------------------ |
+| `audit-corpus.jl` | `语料 46 条，问题 0 条`                                           | 问题 0                   |
+| `audit-real.jl`   | `语法树不变的 N 个，变了的 0 个，解析不了整份拒绝的 M 个`          | 变了的 0、被动过的 0     |
+| `audit-slices.jl` | `checkfunction 改动了 N 个文件，整文件语法树变了的 0 个`           | 变了的 0                 |
+
+`audit-real.jl` 对「解析不了整份拒绝」的那 M 个文件也会真跑一遍再比字节：
+`correct = true` 之后字节没变才算过，有一处被动过就是事故。
 
 `audit-real.jl` 的「改完仍报」那一栏**不判失败**：那些条目都带着自动修正，但护栏算过、
 改上去语法树会变，于是当场撤回、别的照改——文件是安全的，只是这几处没动。它是个告警栏，
@@ -214,8 +220,7 @@ docs/code-style.md    代码规范（规则出处）
 docs/md-style.md       markdown / LaTeX 规范（规则出处）
 docs/rules.md         规则 → 规范小节 对照表
 test/runtests.jl      逐条规则的正反例 + 四级入口 + 自检
-examples/audit-corpus.jl  审计：44 条刁钻语料，改完比语法树、比收敛
+examples/audit-corpus.jl  审计：46 条刁钻语料，改完比语法树、比收敛
 examples/audit-real.jl    审计：本机真实第三方包整库改一遍，比语法树
 examples/audit-slices.jl  审计：函数片能不能解析、checkfunction 改完整文件语法树变不变
-tmp/                      自己的临时脚本放这里（已 gitignore，不入库）
 ```
