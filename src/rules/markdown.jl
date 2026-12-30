@@ -529,3 +529,78 @@ registermd!(Rule(MDGAPCOD,
                  :error,
                  true,
                  rnmdcodegap))
+
+
+#= 逗号后面不换行：断在逗号上是纯排版噪音，读起来像半句话 =#
+const MDCOMBRK = Symbol("md-comma-break")
+
+const COMCJK = '，'
+const COMASCII = ','
+
+
+#= 下一行是不是开了一个新块：列表项、标题、引用、表格、围栏、缩进代码 =#
+"""
+    blockstart(w::AbstractString)
+
+Test whether a line opens a new block, so that joining the line above into it would break the layout
+"""
+function blockstart(w::AbstractString)
+    s = lstrip(w)
+    isempty(s) && return true
+    length(w) - length(s) ≥ 4 && return true          #= 缩进代码块 =#
+    startswith(s, "```") && return true
+    startswith(s, "|") && return true
+    startswith(s, ">") && return true
+    startswith(s, ":::") && return true
+    startswith(s, "#") && return true
+    occursin(r"^[-*+]\s", s) && return true
+    occursin(r"^\d+[.)]\s", s) && return true
+    return startswith(s, "---") || startswith(s, "***") || startswith(s, "___")
+end
+
+
+"""
+    rnmdcommabreak(src::Src)
+
+Report a line broken right after a comma in prose or a heading, and join it back
+
+只处理正文与标题：围栏代码块里、行内代码里的逗号不管；下一行开着新块（列表、标题、引用、表格、
+围栏、缩进代码）时不断言——把两行并起来会把布局并坏。中文逗号后不留空格，半角逗号后补一格。
+"""
+function rnmdcommabreak(src::Src)
+    out  = Violation[]
+    fnce = fences(src)
+    n    = length(src.lines)
+    for i ∈ 1:(n - 1)
+        fnce[i] && continue
+        v = ovec(src, i)
+        k = length(v)
+        while k ≥ 1 && v[k] == ' '
+            k -= 1
+        end
+        k ≥ 1 || continue
+        v[k] ∈ (COMCJK, COMASCII) || continue
+        incode(codespans(v), k) && continue
+        #= 标题是单行块：这一行已经收尾，下面那行是另一段，不能并进来 =#
+        isheading(v) && continue
+        startswith(lstrip(rline(src, i)), "|") && continue
+        fnce[i + 1] && continue
+        w = rline(src, i + 1)
+        blockstart(w) && continue
+        ind = length(w) - length(lstrip(w))
+        ci  = src.lines[i].start + k - 1
+        #= 删掉这一处换行与下一行的行首缩进；没有缩进时 b 正好落在换行符上 =#
+        push!(out, viol(src, MDCOMBRK, ci, "逗号后面不换行",
+                        fix = v[k] == COMCJK ? "" : " ",
+                        span = (src.lines[i].stop + 1):(src.lines[i + 1].start + ind - 1)))
+    end
+    return out
+end
+
+
+registermd!(Rule(MDCOMBRK,
+                 "逗号后不换行",
+                 "docs/md-style.md § 其他内容书写规范",
+                 :error,
+                 true,
+                 rnmdcommabreak))

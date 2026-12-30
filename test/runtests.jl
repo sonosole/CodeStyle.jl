@@ -320,6 +320,44 @@ end
 end
 
 
+@testset "markdown 逗号后不换行" begin
+    dir = mktempdir()
+    cb  = Symbol("md-comma-break")
+
+    #= 中文逗号断行：并成一行，不加空格 =#
+    p = joinpath(dir, "a.md")
+    write(p, "第一句，\n第二句，\n第三句。\n")
+    @test count(v -> v.rule === cb, checkdoc(p; quiet = true)) == 2
+    checkdoc(p; correct = true, quiet = true)
+    @test read(p, String) == "第一句，第二句，第三句。\n"
+    @test isempty(checkdoc(p; quiet = true))
+
+    #= 半角逗号断行：并成一行且补一格 =#
+    p2 = joinpath(dir, "b.md")
+    write(p2, "foo,\nbar baz.\n")
+    checkdoc(p2; correct = true, quiet = true)
+    @test read(p2, String) == "foo, bar baz.\n"
+
+    #= 该不管的地方一个都不动：围栏、行内代码、下一行开新块、缩进代码、标题收尾 =#
+    keep = ["```", "a,", "b", "```", "",
+            "这里是 `a,` 与 `b`。", "",
+            "说明如下，", "- 第一条", "",
+            "接着写，", "    code", "",
+            "## 一，", "", "正文。"]
+    p3 = joinpath(dir, "c.md")
+    write(p3, join(keep, "\n") * "\n")
+    @test isempty([v for v ∈ checkdoc(p3; quiet = true) if v.rule === cb])
+    checkdoc(p3; correct = true, quiet = true)
+    @test read(p3, String) == join(keep, "\n") * "\n"
+
+    #= CRLF 文件并完还是 CRLF =#
+    p4 = joinpath(dir, "d.md")
+    write(p4, "第一句，\r\n第二句。\r\n")
+    checkdoc(p4; correct = true, quiet = true)
+    @test read(p4, String) == "第一句，第二句。\r\n"
+end
+
+
 @testset "横幅：等宽、不超 82、内容不出框" begin
     short = "# ┍" * "━"^20 * "┑"
     mid   = "# ┝" * "━"^20 * "┥"
