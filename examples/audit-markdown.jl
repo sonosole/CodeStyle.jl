@@ -1,8 +1,8 @@
 #= audit-markdown.jl —— 拿本机已装好的包的文档当 markdown 语料，整份改一遍再验三条硬指标
 
 `audit-corpus.jl` / `audit-real.jl` 管 Julia 代码；这个脚本专管 markdown。`correct = true` 对
-`.md` 的改动比代码更「肉眼看不出」——`md-comma-break` 会把逗号断行并回一行、`md-space-*` 会补空格，
-所以要证明的不是「语法树没变」，而是这三条：
+`.md` 的改动比代码更「肉眼看不出」——`md-paragraph-line` / `md-list-line` 会把折行的段与列表
+续行并回一行、`md-space-*` 会补空格，所以要证明的不是「语法树没变」，而是这三条：
 
 1. **只动空白**：把改前改后的文本都去掉所有空白字符，两串必须一模一样。并行、补空格、插空行
    都只动空白，一旦有非空白字符变了，就是真删了字。
@@ -65,6 +65,7 @@ function mdfiles(root::String, cap::Int, picks::Vector{String})
 end
 
 
+#= ATX 标题要求 `#` 后有空隙（`#237.` 是正文，不是标题），否则这份指标自己会误判 =#
 """
     blockkind(s::AbstractString)
 
@@ -73,7 +74,11 @@ Name the block a line opens, `"text"` when the line is just prose
 function blockkind(s::AbstractString)
     startswith(s, "```") && return "fence"
     startswith(s, "|") && return "table"
-    startswith(s, "#") && return "head" * string(count(==('#'), s))
+    m = match(r"^#+", s)
+    if m !== nothing && length(m.match) ≤ 6
+        k = length(m.match)
+        (k == length(s) || s[k + 1] == ' ') && return "head" * string(k)
+    end
     occursin(r"^[-*+]\s", s) && return "bullet"
     occursin(r"^\d+[.)]\s", s) && return "num"
     return "text"

@@ -531,12 +531,9 @@ registermd!(Rule(MDGAPCOD,
                  rnmdcodegap))
 
 
-#= 一段一行：空行隔开的一段正文就该是一行；列表项、表格、引用、代码、标题各自成块不算 =#
+#= 一段一行、列表正文也一行：空行隔开的一段正文就该是一行，列表条目的正文同样；表格、引用、代码、标题各自成块不算 =#
 const MDPARALN = Symbol("md-paragraph-line")
-const MDCOMBRK = Symbol("md-comma-break")
-
-const COMCJK = '，'
-const COMASCII = ','
+const MDLISTLN = Symbol("md-list-line")
 
 
 #= 一行的角色：:skip 自成一块不与上下相并，:bullet 是列表项，:text 是正文 =#
@@ -565,7 +562,38 @@ function linekind(src::Src, i::Int, fnce::BitVector)
 end
 
 
-#= 宽字符：汉字与全角标点。任一侧是宽字符，并起来就紧贴 =#
+"""
+    indentof(raw::AbstractString)
+
+Return the width of a line's leading blank in characters
+"""
+indentof(raw::AbstractString) = length(raw) - length(lstrip(raw))
+
+
+#= 列表项的续行单独标一类，免得段落规则和列表规则抢同一处 =#
+"""
+    linekinds(src::Src)
+
+Classify every line, marking the indented follow-ups of a list item as `:cont`
+"""
+function linekinds(src::Src)
+    fnce = fences(src)
+    n    = length(src.lines)
+    kind = Vector{Symbol}(undef, n)
+    prev = :skip
+    for i ∈ 1:n
+        k = linekind(src, i, fnce)
+        if k == :text && (prev == :bullet || prev == :cont) && indentof(rline(src, i)) ≥ 2
+            k = :cont
+        end
+        kind[i] = k
+        prev = k
+    end
+    return kind
+end
+
+
+#= 宽字符：汉字与全角标点 =#
 """
     iswide(c::Char)
 
@@ -573,8 +601,17 @@ Test whether `c` is a CJK ideograph or a full-width punctuation mark
 """
 function iswide(c::Char)
     iscjk(c) && return true
-    return '\u3000' ≤ c ≤ '\u303F' || '\uFF01' ≤ c ≤ '\uFF65' || c ∈ ('…', '—', '·')
+    return '\u3000' ≤ c ≤ '\u303F' || '\uFF01' ≤ c ≤ '\uFF65'
 end
+
+
+#= 西文词、数字与行内代码的反引号：汉字紧挨它们要留一格，这是 md-space-* 的要求 =#
+"""
+    isasciiword(c::Char)
+
+Test whether `c` is a Latin letter, a digit or an inline-code backtick
+"""
+isasciiword(c::Char) = isascii(c) && (isletter(c) || isdigit(c) || c == '`')
 
 
 """
@@ -582,9 +619,15 @@ end
 
 Return the glue used when `a` (end of a line) and `b` (start of the next) are put on one line
 
-汉字与全角标点这一侧不空格（`：` 后直接接上 `\`code\`` 才是中文的排法），两侧都是西文才补一格。
+紧贴优先：全角标点那一侧本来就不用空格（`：` 后直接接上 `\`code\`` 才是中文的排法）。
+汉字紧挨西文词、数字、行内代码时要补一格，否则并完还得让 `md-space-*` 再改一遍、不收敛。
 """
-joinfix(a::Char, b::Char) = iswide(a) || iswide(b) ? "" : " "
+function joinfix(a::Char, b::Char)
+    (iswide(a) || iswide(b)) || return " "
+    iscjk(a) && isasciiword(b) && return " "
+    iscjk(b) && isasciiword(a) && return " "
+    return ""
+end
 
 
 #= 行尾两个空格或一个反斜杠是有意的硬换行，不能并 =#
@@ -619,9 +662,8 @@ Report a paragraph spread over several lines and join each break back
 """
 function rnmdparagraphline(src::Src)
     out  = Violation[]
-    fnce = fences(src)
     n    = length(src.lines)
-    kind = [linekind(src, i, fnce) for i ∈ 1:n]
+    kind = linekinds(src)
     for i ∈ 1:(n - 1)
         (kind[i] == :text && kind[i + 1] == :text) || continue
         raw = rline(src, i)
@@ -638,31 +680,64 @@ end
 
 
 """
-    rnmdcommabreak(src::Src)
+    liststop(src::Src, i::Int, kind::Vector{Symbol})
 
-Report a list item broken right after a comma, and join the continuation back
-
-正文那种断行归 `md-paragraph-line` 管，这里只补列表项：条目以 `，` 或 `,` 收尾时，
-下一行是它的续行，并回条目一行。中文逗号后不留空格，半角逗号后补一格。
+Return the last line of the list item that starts at line `i`
 """
-function rnmdcommabreak(src::Src)
+function liststop(src::Src, i::Int, kind::Vector{Symbol})
+    stop = i
+    for j ∈ (i + 1):length(kind)
+        kind[j] == :cont || break
+        stop = j
+    end
+    return stop
+end
+
+
+#= 图片、`$$` 公式要独占行，含它们的条目整条不动 =#
+"""
+    hasblock(src::Src, i::Int, stop::Int)
+
+Test whether the list item `i:stop` carries an image or a `\$\$` formula
+"""
+function hasblock(src::Src, i::Int, stop::Int)
+    for j ∈ i:stop
+        raw = rline(src, j)
+        occursin(r"!\[[^\]]*\]", raw) && return true
+        occursin("\$\$", raw) && return true
+    end
+    return false
+end
+
+
+"""
+    rnmdlistline(src::Src)
+
+Report a list item spread over several lines and join its body back to one line
+
+列表的正文也占一行：`-`、`+`、`*`、`1.` 条目后面缩进 ≥2 的续行并回条目，空格策略同段落
+规则。碰上空行、下一层列表、表格、引用、围栏、缩进代码就断开；条目正文里有图片
+（`![…](…)`）或 `\$\$` 公式的整条不动，那些本来就要独占行，行内公式 `\$…\$` 不算。
+不缩进的「懒惰续行」不管，认不准时不并向。
+"""
+function rnmdlistline(src::Src)
     out  = Violation[]
-    fnce = fences(src)
+    kind = linekinds(src)
     n    = length(src.lines)
-    kind = [linekind(src, i, fnce) for i ∈ 1:n]
-    for i ∈ 1:(n - 1)
-        #= 正文段落的断行由 md-paragraph-line 报，别报两遍 =#
-        (kind[i] == :bullet && kind[i + 1] == :text) || continue
-        raw = rline(src, i)
-        hardbreak(raw) && continue
-        s = rstrip(raw)
-        k = lastindex(s)
-        k ≥ 1 || continue
-        s[k] ∈ (COMCJK, COMASCII) || continue
-        incode(codespans(collect(rline(src, i))), length(s)) && continue
-        ci = src.lines[i].start + length(s) - 1
-        push!(out, viol(src, MDCOMBRK, ci, "逗号后面不换行",
-                        fix = s[k] == COMCJK ? "" : " ", span = joinspan(src, i)))
+    for i ∈ 1:n
+        kind[i] == :bullet || continue
+        stop = liststop(src, i, kind)
+        stop > i || continue
+        hasblock(src, i, stop) && continue
+        for j ∈ i:(stop - 1)
+            raw = rline(src, j)
+            hardbreak(raw) && continue
+            a  = last(rstrip(raw))
+            b  = first(lstrip(rline(src, j + 1)))
+            ci = src.lines[j].start + length(rstrip(raw)) - 1
+            push!(out, viol(src, MDLISTLN, ci, "列表正文也占一行，别在中间断行",
+                            fix = joinfix(a, b), span = joinspan(src, j)))
+        end
     end
     return out
 end
@@ -674,9 +749,9 @@ registermd!(Rule(MDPARALN,
                  :error,
                  true,
                  rnmdparagraphline))
-registermd!(Rule(MDCOMBRK,
-                 "逗号后不换行",
+registermd!(Rule(MDLISTLN,
+                 "列表正文占一行",
                  "docs/md-style.md § 其他内容书写规范",
                  :error,
                  true,
-                 rnmdcommabreak))
+                 rnmdlistline))

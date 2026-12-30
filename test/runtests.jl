@@ -367,11 +367,11 @@ end
             "硬换行  ", "下一行。"]
     @test read(p4, String) == join(want, "\n") * "\n"
 
-    #= 列表项自己以逗号收尾时，续行并回条目（归 md-comma-break 管） =#
+    #= 列表项自己的续行归 md-list-line 管，段落规则不去碰 =#
     p5 = joinpath(dir, "d.md")
     write(p5, "- 第一条，\n  续行一。\n- 第二条，\n  续行二。\n")
     vs = checkdoc(p5; quiet = true)
-    @test count(v -> v.rule === Symbol("md-comma-break"), vs) == 2
+    @test count(v -> v.rule === Symbol("md-list-line"), vs) == 2
     @test isempty([v for v ∈ vs if v.rule === pl])
     checkdoc(p5; correct = true, quiet = true)
     @test read(p5, String) == "- 第一条，续行一。\n- 第二条，续行二。\n"
@@ -381,6 +381,48 @@ end
     write(p6, "第一句，\r\n第二句。\r\n")
     checkdoc(p6; correct = true, quiet = true)
     @test read(p6, String) == "第一句，第二句。\r\n"
+end
+
+
+@testset "markdown 列表正文占一行" begin
+    dir = mktempdir()
+    ll  = Symbol("md-list-line")
+
+    #= 中文续行并回条目，标点紧贴；西文续行补一格 =#
+    p = joinpath(dir, "a.md")
+    write(p, "- 第一条说明，这里很长\n  续行一，还没完\n  续行二。\n- 第二条。\n")
+    @test count(v -> v.rule === ll, checkdoc(p; quiet = true)) == 2
+    checkdoc(p; correct = true, quiet = true)
+    @test read(p, String) == "- 第一条说明，这里很长续行一，还没完续行二。\n- 第二条。\n"
+    @test isempty(checkdoc(p; quiet = true))
+
+    p2 = joinpath(dir, "b.md")
+    write(p2, "1. first point is long\n   and continues here.\n")
+    checkdoc(p2; correct = true, quiet = true)
+    @test read(p2, String) == "1. first point is long and continues here.\n"
+
+    #= 汉字紧挨行内代码要多补一格，否则并完 md-space-code 还得再改一轮 =#
+    p3 = joinpath(dir, "c.md")
+    write(p3, "- 这里用 `f(x)`\n  算一遍。\n")
+    checkdoc(p3; correct = true, quiet = true)
+    @test read(p3, String) == "- 这里用 `f(x)` 算一遍。\n"
+    @test isempty(checkdoc(p3; quiet = true))
+
+    #= 条目里有图片、`$$` 公式、围栏的整条不动；嵌套列表各占一行；硬换行不并 =#
+    keep = ["- 看图", "  ![图](a.png)", "  说明文字。", "",
+            "- 公式", "  \$\$", "  E = mc^2", "  \$\$", "",
+            "- 示例", "  ```julia", "  x = 1", "  ```", "",
+            "- 外层", "  接着写。", "  - 内层", "    内层续行。", "",
+            "- 硬换行  ", "  下一行。"]
+    p4 = joinpath(dir, "d.md")
+    write(p4, join(keep, "\n") * "\n")
+    checkdoc(p4; correct = true, quiet = true)
+    want = ["- 看图", "  ![图](a.png)", "  说明文字。", "",
+            "- 公式", "  \$\$", "  E = mc^2", "  \$\$", "",
+            "- 示例", "", "  ```julia", "  x = 1", "  ```", "",
+            "- 外层接着写。", "  - 内层", "    内层续行。", "",
+            "- 硬换行  ", "  下一行。"]
+    @test read(p4, String) == join(want, "\n") * "\n"
 end
 
 
